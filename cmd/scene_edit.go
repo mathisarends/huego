@@ -20,7 +20,7 @@ func validSceneName(name string) error {
 
 func addScenePlaybackFlags(c *cobra.Command) {
 	c.Flags().Float64("speed", 0, "dynamic palette speed (0–1)")
-	c.Flags().Bool("auto-dynamic", false, "start the palette on normal activation")
+	addBoolSetting(c, "auto-dynamic", "start the palette on normal activation")
 	c.Flags().StringSlice("palette", nil, "replace the palette with up to nine comma-separated color names or hex values")
 }
 

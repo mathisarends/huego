@@ -77,10 +77,10 @@ func setSceneLightValue(s *hue.SceneLightSettings, flag, value string) error {
 		xy := hue.RGBToXY(rgb)
 		s.Color = &xy
 	case "effect":
-		if value == "none" {
-			value = hue.EffectNone
+		s.Effect = hue.NormalizeEffect(value)
+		if s.Effect == "" {
+			return usagef("--effect requires a name or none")
 		}
-		s.Effect = value
 	}
 	return nil
 }

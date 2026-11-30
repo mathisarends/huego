@@ -80,6 +80,18 @@ func TestUsageErrorsFromCobra(t *testing.T) {
 	}
 }
 
+func TestSceneCreateScopeErrorsAreUsageErrors(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--room", "Office", "--zone", "Upstairs"}} {
+		_, err := execute(t, append([]string{"scene", "create", "New", "--capture", "--json"}, flags...)...)
+		if err == nil {
+			t.Fatal("expected invalid scope")
+		}
+		if report, code := classifyError(err); code != exitUsage || report.Code != "usage" {
+			t.Errorf("%v: %v, %d", flags, report, code)
+		}
+	}
+}
+
 func TestGroupHelpListsOnlySubcommandUsage(t *testing.T) {
 	out, err := execute(t, "light", "--help")
 	if err != nil {

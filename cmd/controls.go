@@ -54,12 +54,8 @@ func addControlCommands(parent *cobra.Command, target func(*hue.Client) controlT
 				if err != nil {
 					return err
 				}
-				effects := light.SupportedEffects()
-				if len(effects) == 0 {
-					return usagef("light %q does not support effects", light.Name())
-				}
-				if effect := patch.Effects.Effect; effect != hue.EffectNone && !slices.Contains(effects, effect) {
-					return usagef("light %q does not support effect %q; supported: %s, none", light.Name(), effect, strings.Join(effects, ", "))
+				if err := light.ApplyEffect(&patch, patch.Effects.Effect); err != nil {
+					return asUsage(err)
 				}
 			}
 			if options.toggle {
@@ -147,19 +143,14 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 		}
 		change.Kelvin = &k
 	}
-	on := !o.off
-	switch {
-	case brightness != nil && *brightness == 0:
-		if o.on || o.toggle {
-			return patch, usagef("zero brightness turns off the light")
-		}
-		on = false
-		change.Brightness = nil
-		change.On = &on
-	case o.on || o.off || brightness != nil || change.Color != nil || change.Kelvin != nil || o.delta > 0:
+	if o.toggle && brightness != nil && *brightness == 0 {
+		return patch, usagef("zero brightness turns off the light")
+	}
+	if o.on || o.off || o.delta > 0 {
+		on := !o.off
 		change.On = &on
 	}
-	patch, err = hue.BuildLightUpdate(change)
+	patch, err = change.LightingUpdate()
 	if err != nil {
 		return patch, asUsage(err)
 	}
@@ -177,12 +168,9 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 		patch.DimmingDelta = &hue.DimmingDelta{Action: direction, BrightnessDelta: math.Abs(o.delta)}
 	}
 	if flags.Changed("effect") {
-		effect := strings.ToLower(strings.TrimSpace(o.effect))
+		effect := hue.NormalizeEffect(o.effect)
 		if effect == "" {
 			return patch, usagef("--effect requires a name or none")
-		}
-		if effect == "none" || effect == "off" {
-			effect = hue.EffectNone
 		}
 		patch.Effects = &hue.EffectsState{Effect: effect}
 	}
@@ -237,7 +225,6 @@ func brightnessAndTransitionFlags(cmd *cobra.Command) (brightness, transition *f
 }
 
 func newSwitchUpdate(use, short, flag, help string, apply func(*cobra.Command, *hue.Client, string, bool) error) *cobra.Command {
-	var value bool
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: short,
@@ -250,11 +237,16 @@ func newSwitchUpdate(use, short, flag, help string, apply func(*cobra.Command, *
 			if err != nil {
 				return err
 			}
+			value, _ := cmd.Flags().GetBool(flag)
 			return apply(cmd, client, args[0], value)
 		},
 	}
-	cmd.Flags().BoolVar(&value, flag, false, help+" (`true|false`)")
+	addBoolSetting(cmd, flag, help)
+	return cmd
+}
+
+func addBoolSetting(cmd *cobra.Command, flag, help string) {
+	cmd.Flags().Bool(flag, false, help+" (`true|false`)")
 	cmd.Flags().Lookup(flag).NoOptDefVal = ""
 	_ = cmd.RegisterFlagCompletionFunc(flag, cobra.FixedCompletions([]string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp))
-	return cmd
 }

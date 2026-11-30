@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -248,5 +249,32 @@ func TestLightUpdateCombinesSettingsInOneWrite(t *testing.T) {
 	p := b.puts[path]
 	if p.On == nil || !p.On.On || p.Color == nil || p.Color.XY == nil || p.Dimming == nil || p.Dimming.Brightness != 42 || p.Dynamics == nil || p.Dynamics.Duration == nil || *p.Dynamics.Duration != 1500 {
 		t.Fatalf("unexpected combined update: %+v", p)
+	}
+}
+
+func TestModernEffectAcrossLightCommands(t *testing.T) {
+	light := `{"id":"` + effectLightID + `","metadata":{"name":"Strip"},"effects":{"effect_values":["candle","fire"]},"effects_v2":{"action":{"effect_values":["sparkle","candle","no_effect"]},"status":{"effect":"sparkle"}}}`
+	data := `{"data":[` + light + `]}`
+	var puts []string
+	newRoutedBridge(t, map[string]string{"/light": data, "/light/" + effectLightID: data, "/room": `{"data":[]}`}, &puts)
+	out, err := execute(t, "light", "get", effectLightID, "--json")
+	var v lightView
+	if err != nil || json.Unmarshal([]byte(out), &v) != nil || v.Effect != "sparkle" || strings.Join(v.Capabilities.Effects, ",") != "candle,fire,sparkle" {
+		t.Fatalf("get: %s, %v", out, err)
+	}
+	out, err = execute(t, "__complete", "light", "update", effectLightID, "--effect", "")
+	if err != nil || !strings.Contains(out, "sparkle\n") {
+		t.Fatalf("complete: %s, %v", out, err)
+	}
+	for _, tc := range []struct{ effect, body string }{
+		{"SPARKLE", `{"effects_v2":{"action":{"effect":"sparkle"}}}`},
+		{"none", `{"effects_v2":{"action":{"effect":"no_effect"}}}`},
+		{"fire", `{"effects":{"effect":"fire"}}`},
+	} {
+		puts = nil
+		_, err := execute(t, "light", "update", effectLightID, "--effect", tc.effect)
+		if err != nil || len(puts) != 1 || puts[0] != "/light/"+effectLightID+" "+tc.body {
+			t.Errorf("%s: writes %v, err %v", tc.effect, puts, err)
+		}
 	}
 }

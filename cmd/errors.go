@@ -122,6 +122,7 @@ var prepareOnce sync.Once
 func prepareCommands() {
 	prepareOnce.Do(func() {
 		rootCmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return asUsage(err) })
+		rootCmd.PersistentPreRunE = func(c *cobra.Command, _ []string) error { return asUsage(c.ValidateFlagGroups()) }
 		markUsageErrors(rootCmd)
 		// The RunE markUsageErrors gives group commands makes cobra list a
 		// bare "huego light [flags]" usage line, which only prints help.

@@ -50,14 +50,10 @@ var smartSceneListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		scenes, err := client.SmartScenes.ListWithGroupNames(cmd.Context())
+		group, _ := cmd.Flags().GetString("group")
+		scenes, err := client.SmartScenes.ListInGroup(cmd.Context(), group)
 		if err != nil {
 			return err
-		}
-		if group, _ := cmd.Flags().GetString("group"); group != "" {
-			if scenes, err = inGroup(scenes, group, "smart scenes", func(s hue.SmartScene) string { return s.GroupName }); err != nil {
-				return err
-			}
 		}
 		return writeList(cmd, mapViews(scenes, newSmartSceneView), smartSceneListing)
 	},

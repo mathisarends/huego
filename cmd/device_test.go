@@ -127,7 +127,7 @@ func TestSensorDisableSwitchesEverySensorOfTheDevice(t *testing.T) {
 	var puts []string
 	newDeviceBridge(t, &puts)
 
-	if _, err := execute(t, "sensor", "update", "hallway sensor", "--enabled", "false"); err != nil {
+	if _, err := execute(t, "device", "update", "hallway sensor", "--sensors-enabled", "false"); err != nil {
 		t.Fatalf("sensor disable: %v", err)
 	}
 	want := []string{
@@ -136,6 +136,31 @@ func TestSensorDisableSwitchesEverySensorOfTheDevice(t *testing.T) {
 	}
 	if strings.Join(puts, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("puts = %q, want %q", puts, want)
+	}
+}
+
+func TestSensorIDRoundTrip(t *testing.T) {
+	var puts []string
+	newDeviceBridge(t, &puts)
+	list, err := execute(t, "sensor", "list", "--type", "temperature", "--json")
+	var rows []sensorView
+	if err != nil || json.Unmarshal([]byte(list), &rows) != nil || len(rows) != 1 {
+		t.Fatalf("list: %s %v", list, err)
+	}
+	id := rows[0].ID
+	result, err := execute(t, "sensor", "get", id, "--json")
+	var row sensorView
+	if err != nil || json.Unmarshal([]byte(result), &row) != nil || row.ID != id || row.Value != rows[0].Value {
+		t.Fatalf("get: %s %v", result, err)
+	}
+	_, err = execute(t, "sensor", "update", id, "--enabled=false")
+	if err != nil || len(puts) != 1 || puts[0] != "/temperature/"+id+` {"enabled":false}` {
+		t.Fatalf("writes: %v, err %v", puts, err)
+	}
+	for _, args := range [][]string{{"sensor", "update", sensorDeviceID, "--enabled", "false"}, {"device", "update", id, "--sensors-enabled", "false"}} {
+		if _, err := execute(t, args...); err == nil || len(puts) != 1 {
+			t.Fatalf("%v: writes %v, err %v", args, puts, err)
+		}
 	}
 }
 

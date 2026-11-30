@@ -48,7 +48,11 @@ func newSmartScenes(client *Client) *SmartScenes {
 func smartSceneGroup(s *SmartScene) (string, *string) { return s.Group.RID, &s.GroupName }
 
 func (n *SmartScenes) ListWithGroupNames(ctx context.Context) ([]SmartScene, error) {
-	return listWithGroupNames(ctx, n.resourceNamespace, smartSceneGroup)
+	return n.ListInGroup(ctx, "")
+}
+
+func (n *SmartScenes) ListInGroup(ctx context.Context, group string) ([]SmartScene, error) {
+	return listWithGroupNames(ctx, n.resourceNamespace, smartSceneGroup, group)
 }
 
 // FindByName accepts a plain smart scene name or a "<room or zone>/<name>"

@@ -1,6 +1,11 @@
 package hue
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // ResourceType identifies the kind of a resource or reference on the bridge.
 // Only the subset huego works with is enumerated; the bridge reports many more.
@@ -180,28 +185,60 @@ func (l Light) SupportsDimming() bool { return l.Dimming != nil }
 
 // ActiveEffect is the running effect, or "" when none is active.
 func (l Light) ActiveEffect() string {
-	if l.Effects == nil || l.Effects.Status == EffectNone {
+	status := ""
+	if l.Effects != nil {
+		status = l.Effects.Status
+	}
+	if l.EffectsV2 != nil && l.EffectsV2.Status.Effect != "" {
+		status = l.EffectsV2.Status.Effect
+	}
+	if status == EffectNone {
 		return ""
 	}
-	return l.Effects.Status
+	return status
 }
 
-// SupportedEffects lists the effect names the light accepts, without no_effect.
+func NormalizeEffect(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "off" || name == "none" {
+		return EffectNone
+	}
+	return name
+}
+
 func (l Light) SupportedEffects() []string {
-	if l.Effects == nil {
-		return nil
+	var values []string
+	if l.Effects != nil {
+		values = append(values, l.Effects.EffectValues...)
 	}
-	effects := make([]string, 0, len(l.Effects.EffectValues))
-	for _, effect := range l.Effects.EffectValues {
-		if effect != EffectNone {
-			effects = append(effects, effect)
-		}
+	if l.EffectsV2 != nil {
+		values = append(values, l.EffectsV2.Action.EffectValues...)
 	}
-	return effects
+	slices.Sort(values)
+	return slices.DeleteFunc(slices.Compact(values), func(effect string) bool { return effect == EffectNone })
+}
+
+type EffectAction struct {
+	Action EffectsState `json:"action"`
+}
+
+func (l Light) ApplyEffect(patch *LightUpdate, effect string) error {
+	switch {
+	case l.EffectsV2 != nil && (slices.Contains(l.EffectsV2.Action.EffectValues, effect) || effect == EffectNone):
+		patch.EffectsV2 = &EffectAction{Action: EffectsState{Effect: effect}}
+		patch.Effects = nil
+	case l.Effects != nil && (slices.Contains(l.Effects.EffectValues, effect) || effect == EffectNone):
+		patch.Effects = &EffectsState{Effect: effect}
+		patch.EffectsV2 = nil
+	default:
+		return fmt.Errorf("light %q does not support effect %q; supported: %s", l.Name(), effect, strings.Join(l.SupportedEffects(), ", "))
+	}
+	return nil
 }
 
 // LightUpdate is a partial update: only non-nil fields are sent to the bridge.
 type LightUpdate struct {
+	EffectsV2        *EffectAction          `json:"effects_v2,omitempty"`
 	On               *OnState               `json:"on,omitempty"`
 	Dimming          *DimmingState          `json:"dimming,omitempty"`
 	DimmingDelta     *DimmingDelta          `json:"dimming_delta,omitempty"`

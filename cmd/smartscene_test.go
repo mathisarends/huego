@@ -80,6 +80,21 @@ func TestSmartSceneList(t *testing.T) {
 	}
 }
 
+func TestSceneListExistingGroupWithoutScenes(t *testing.T) {
+	newRoutedBridge(t, map[string]string{
+		"/scene": `{"data":[]}`, "/smart_scene": smartSceneGets["/smart_scene"],
+		"/room": smartSceneGets["/room"], "/zone": `{"data":[{"id":"empty-zone","metadata":{"name":"Empty"}}]}`,
+	}, nil)
+	for _, resource := range []string{"scene", "smart-scene"} {
+		for _, group := range []string{"Empty", "empty-zone"} {
+			out, err := execute(t, resource, "list", "--group", group, "--json")
+			if err != nil || strings.TrimSpace(out) != "[]" {
+				t.Errorf("%s list --group %s: %s, %v", resource, group, out, err)
+			}
+		}
+	}
+}
+
 func TestSmartSceneGet(t *testing.T) {
 	newRoutedBridge(t, smartSceneGets, nil)
 
