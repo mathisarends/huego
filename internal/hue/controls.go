@@ -26,6 +26,21 @@ type StateChange struct {
 	Transition *float64 // seconds
 }
 
+// LightingUpdate interprets the power implied by user-facing light settings.
+func (change StateChange) LightingUpdate() (LightUpdate, error) {
+	if change.Brightness != nil && *change.Brightness == 0 {
+		if change.On != nil && *change.On {
+			return LightUpdate{}, fmt.Errorf("zero brightness turns off the light")
+		}
+		off := false
+		change.On, change.Brightness = &off, nil
+	} else if change.On == nil && (change.Brightness != nil || change.Kelvin != nil || change.Mirek != nil || change.Color != nil) {
+		on := true
+		change.On = &on
+	}
+	return BuildLightUpdate(change)
+}
+
 func BuildLightUpdate(change StateChange) (LightUpdate, error) {
 	if change.Kelvin != nil && change.Mirek != nil {
 		return LightUpdate{}, fmt.Errorf("pass either kelvin or mirek, not both")

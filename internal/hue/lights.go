@@ -49,5 +49,13 @@ func (n *Lights) ListWithRooms(ctx context.Context) ([]Light, error) {
 // SetEffect starts a light effect such as "candle" or "fire"; EffectNone
 // stops it. Effects exist only on individual lights, not on grouped_light.
 func (n *Lights) SetEffect(ctx context.Context, id, effect string) (APIResponse[ResourceIdentifier], error) {
-	return n.Apply(ctx, id, LightUpdate{Effects: &EffectsState{Effect: effect}})
+	light, err := n.GetOne(ctx, id)
+	if err != nil {
+		return APIResponse[ResourceIdentifier]{}, err
+	}
+	var update LightUpdate
+	if err := light.ApplyEffect(&update, NormalizeEffect(effect)); err != nil {
+		return APIResponse[ResourceIdentifier]{}, err
+	}
+	return n.Apply(ctx, id, update)
 }

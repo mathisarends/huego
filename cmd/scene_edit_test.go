@@ -84,7 +84,11 @@ func TestSceneEditWrites(t *testing.T) {
 		contains, absent   []string
 	}{
 		{"snapshot", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--capture"}, []string{`"name":"Evening"`, `"on":false`, `"brightness":12`, `"mirek":250`, `"gradient"`, `"effects_v2":{"action":{"effect":"sparkle","parameters":{"speed":0.4}}}`}, []string{"min_dim_level", "points_capable", "mirek_valid", "gamut_type", "outside"}},
-		{"new multi-light scene", "POST", "scene", []string{"create", "Color", "--zone", "Office", "--on", "Desk", "--off", "Strip", "--color", "Desk=red", "--brightness", "a=0", "--transition", "Desk=2", "--effect", "Desk=candle"}, []string{`"rtype":"zone"`, `"duration":2000`, `"on":true`, `"brightness":0`, `"effect":"candle"`, `"color"`}, []string{"gradient", "sparkle", "color_temperature", "outside"}},
+		{"new multi-light scene", "POST", "scene", []string{"create", "Color", "--zone", "Office", "--on", "Desk", "--off", "Strip", "--color", "Desk=red", "--brightness", "a=45", "--transition", "Desk=2", "--effect", "Desk=candle"}, []string{`"rtype":"zone"`, `"duration":2000`, `"on":true`, `"brightness":45`, `"effect":"candle"`, `"color"`}, []string{"gradient", "sparkle", "color_temperature", "outside"}},
+		{"positive brightness turns on", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--brightness", "Desk=40"}, []string{`"on":true`, `"brightness":40`}, nil},
+		{"explicit off with brightness", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--brightness", "Desk=40", "--off", "Desk"}, []string{`"on":false`, `"brightness":40`}, nil},
+		{"zero turns off", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--brightness", "Desk=0"}, []string{`"on":false`}, []string{`"dimming"`}},
+		{"separate boolean value", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--auto-dynamic", "false"}, []string{`"auto_dynamic":false`}, nil},
 		{"update playback", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--name", "Evening", "--palette", "gold,pink", "--speed", "0", "--auto-dynamic=false"}, []string{`"speed":0`, `"auto_dynamic":false`, `"name":"Evening"`, `"palette"`}, []string{"actions", "group"}},
 		{"recapture", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--capture"}, []string{`"rid":"b"`, `"effect":"sparkle"`}, []string{"metadata", "retired"}},
 		{"edit one", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--temperature", "Desk=3000", "--off", "Desk", "--effect", "Desk=none"}, []string{`"future_feature":{"value":5}`, `"gradient":{"mode":"old"}`, `"on":false`, `"effect":"no_effect"`, `"color_temperature"`}, []string{`"color":`, "palette"}},
@@ -136,6 +140,7 @@ func TestSceneEditorRejectsInvalidWrites(t *testing.T) {
 		{"update", "Reading", "--color", "Desk=bad-color"},
 		{"update", "Reading", "--color", "Desk=blue", "--temperature", "Desk=3000"},
 		{"update", "Reading", "--on", "Desk", "--off", "a"},
+		{"update", "Reading", "--brightness", "Desk=0", "--on", "Desk"},
 		{"update", "Reading", "--brightness", "Desk=NaN"},
 		{"update", "Reading", "--brightness", "Strip=20"},
 		{"update", "Reading", "--brightness", "Desk=10", "--brightness", "a=20"},

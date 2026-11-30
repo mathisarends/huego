@@ -3,8 +3,8 @@ package hue
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
-	"net/http"
 	"slices"
 )
 
@@ -239,6 +239,30 @@ func (d *Devices) FindDetailed(ctx context.Context, target string) (DeviceInfo, 
 	return matchName(string(ResourceTypeDevice), devices, target, DeviceInfo.GetName)
 }
 
+func (d *Devices) FindSensor(ctx context.Context, id string) (DeviceInfo, Sensor, error) {
+	devices, err := d.ListDetailed(ctx)
+	if err != nil {
+		return DeviceInfo{}, Sensor{}, err
+	}
+	for _, device := range devices {
+		for _, sensor := range device.Sensors {
+			if sensor.ID == id {
+				return device, sensor, nil
+			}
+		}
+	}
+	return DeviceInfo{}, Sensor{}, newResourceNotFoundError("no sensor with ID %q", id)
+}
+
+func (d *Devices) SetSensorEnabled(ctx context.Context, sensor Sensor, enabled bool) (APIResponse[ResourceIdentifier], error) {
+	var resp APIResponse[ResourceIdentifier]
+	if sensor.Enabled == nil {
+		return resp, fmt.Errorf("sensor %q has no enabled setting", sensor.ID)
+	}
+	err := d.client.put(ctx, string(sensor.Type)+"/"+sensor.ID, map[string]bool{"enabled": enabled}, &resp)
+	return resp, err
+}
+
 // SetSensorsEnabled turns all of a device's sensors on or off, as the Hue
 // app's sensor switch does.
 func (d *Devices) SetSensorsEnabled(ctx context.Context, device DeviceInfo, enabled bool) (APIResponse[ResourceIdentifier], error) {
@@ -247,8 +271,7 @@ func (d *Devices) SetSensorsEnabled(ctx context.Context, device DeviceInfo, enab
 		if sensor.Enabled == nil {
 			continue
 		}
-		var resp APIResponse[ResourceIdentifier]
-		err := d.client.request(ctx, http.MethodPut, string(sensor.Type)+"/"+sensor.ID, map[string]bool{"enabled": enabled}, &resp)
+		resp, err := d.SetSensorEnabled(ctx, sensor, enabled)
 		if err != nil {
 			return combined, err
 		}

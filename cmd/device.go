@@ -274,11 +274,56 @@ func sensorTypeNames() string {
 	return strings.Join(names, ", ")
 }
 
+var sensorGetCmd = &cobra.Command{
+	Use:   "get <sensor-id>",
+	Short: "Read one sensor by its sensor ID",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		client, err := newClient()
+		if err != nil {
+			return err
+		}
+		device, sensor, err := client.Devices.FindSensor(cmd.Context(), args[0])
+		if err != nil {
+			return err
+		}
+		v := newSensorView(device, sensor)
+		return writeDetails(cmd, v, []field{
+			{"ID", v.ID},
+			{"Device", v.Device},
+			{"Type", v.Type},
+			{"Value", v.valueText()},
+			{"Enabled", v.enabledText()},
+			{"Changed", changedText(v.Changed)},
+		})
+	},
+}
+
 func newSensorUpdateCommand() *cobra.Command {
-	return newSwitchUpdate("update <device>", "Update all switchable sensors on a device by device name, device ID, or sensor ID", "enabled", "enable or disable the device's sensors", func(cmd *cobra.Command, client *hue.Client, target string, enabled bool) error {
+	return newSwitchUpdate("update <sensor-id>", "Update one sensor by its sensor ID", "enabled", "enable or disable the sensor", func(cmd *cobra.Command, client *hue.Client, target string, enabled bool) error {
+		_, sensor, err := client.Devices.FindSensor(cmd.Context(), target)
+		if err != nil {
+			return err
+		}
+		if sensor.Enabled == nil {
+			return usagef("sensor %q has no enabled setting", target)
+		}
+		resp, err := client.Devices.SetSensorEnabled(cmd.Context(), sensor, enabled)
+		if err != nil {
+			return err
+		}
+		return writeResponse(cmd, target, resp)
+	})
+}
+
+func newDeviceUpdateCommand() *cobra.Command {
+	return newSwitchUpdate("update <device>", "Update all switchable sensors of a device by device name or ID", "sensors-enabled", "enable or disable the device's sensors", func(cmd *cobra.Command, client *hue.Client, target string, enabled bool) error {
 		device, err := client.Devices.FindDetailed(cmd.Context(), target)
 		if err != nil {
 			return err
+		}
+		if device.HasService(target) {
+			return usagef("use the device name or ID %q to switch all its sensors", device.ID)
 		}
 		resp, err := client.Devices.SetSensorsEnabled(cmd.Context(), device, enabled)
 		if err != nil {
@@ -346,11 +391,11 @@ var bridgeGetCmd = &cobra.Command{
 
 func init() {
 	addNamesFlag(deviceListCmd)
-	deviceCmd.AddCommand(deviceListCmd, deviceGetCmd)
+	deviceCmd.AddCommand(deviceListCmd, deviceGetCmd, newDeviceUpdateCommand())
 
 	sensorListCmd.Flags().StringSlice("type", nil, "only these sensor types: "+sensorTypeNames())
 	sensorCmd.AddCommand(
-		sensorListCmd,
+		sensorListCmd, sensorGetCmd,
 		newSensorUpdateCommand(),
 	)
 

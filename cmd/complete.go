@@ -60,8 +60,8 @@ var targetListers = map[string]nameLister{
 		}
 		var names []string
 		for _, device := range devices {
-			if len(device.Sensors) > 0 {
-				names = append(names, device.GetName())
+			for _, sensor := range device.Sensors {
+				names = append(names, sensor.ID)
 			}
 		}
 		return names, nil
@@ -119,7 +119,7 @@ func positionalCompletion(targets nameLister) cobra.CompletionFunc {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		switch strings.Trim(placeholders[len(args)], "[]") {
-		case "<target>", "<device>":
+		case "<target>", "<device>", "<sensor-id>":
 			return bridgeCompletions(cmd, targets)
 		case "<method>":
 			return []string{"get", "put", "post", "delete"}, cobra.ShellCompDirectiveNoFileComp

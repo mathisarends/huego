@@ -46,8 +46,8 @@ override the saved values. `HUEGO_CONFIG_DIR` moves the config directory.
 | `scene` | `list`, `get`, `create`, `update`, `activate`, `delete` |
 | `smart-scene` | `list [--group GROUP]`, `get`, `update <target> --active BOOL` |
 | `automation` | `list`, `get`, `update <target> --enabled BOOL` |
-| `device` | `list`, `get` — product, model, firmware, connectivity, battery, services |
-| `sensor` | `list [--type …]`, `update <device> --enabled BOOL` |
+| `device` | `list`, `get`, `update <device> --sensors-enabled BOOL` — product, model, firmware, connectivity, battery, services |
+| `sensor` | `list [--type …]`, `get <sensor-id>`, `update <sensor-id> --enabled BOOL` |
 | `bridge` | `get` — bridge ID, address, model, firmware, time zone |
 | `events` | stream live changes, `--type` to filter |
 | `api` | raw CLIP v2 request for anything without a dedicated command |
@@ -84,7 +84,8 @@ huego room update Kitchen --brightness-delta -20
 huego home update --off --transition 3
 huego scene activate Office/Relax --dynamic
 huego sensor list --type temperature
-huego sensor update "Hallway sensor" --enabled false
+huego sensor update "$sensor_id" --enabled false
+huego device update "Hallway sensor" --sensors-enabled false
 huego api get light/<id>
 huego smart-scene update "Office/Natural light" --active true
 huego automation update "Weekday wake-up" --enabled false
@@ -94,8 +95,10 @@ huego api get behavior_instance/<id>
 ### Creating and editing scenes
 
 Identify the room or zone and give each light its own settings. The command
-below saves both actions in one request. Only the named lights and supplied
-settings are included. Names and UUIDs both work, and flags can be repeated.
+below saves both actions in one request. Only the named lights are included.
+Brightness, color, and temperature imply the same power state as a live update.
+Use an explicit `--off LIGHT` to save a positive brightness for a light that
+should remain off. Names and UUIDs both work, and flags can be repeated.
 
 ```sh
 huego scene create Reading --room "Living room" --on Armchair --temperature Armchair=2700 --brightness Armchair=65 --on Sofa --color Sofa=gold --brightness Sofa=20
@@ -112,7 +115,7 @@ the light's previous color mode and effect. Use `--effect` to select an effect.
 
 ```sh
 huego scene create Evening --room Office --capture
-huego scene create Sunset --from Office/Evening --palette orange,pink,purple --speed 0.4 --auto-dynamic
+huego scene create Sunset --from Office/Evening --palette orange,pink,purple --speed 0.4 --auto-dynamic true
 huego scene update Office/Sunset --capture --name Dusk
 ```
 

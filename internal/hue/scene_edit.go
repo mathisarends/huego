@@ -96,7 +96,7 @@ type SceneLightSettings struct {
 }
 
 func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
-	update, err := BuildLightUpdate(s.StateChange)
+	update, err := s.LightingUpdate()
 	if err != nil {
 		return err
 	}
@@ -135,14 +135,15 @@ func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
 		action["dynamics"] = update.Dynamics
 	}
 	if s.Effect != "" {
-		if l.EffectsV2 != nil && slices.Contains(l.EffectsV2.Action.EffectValues, s.Effect) {
+		if err := l.ApplyEffect(&update, s.Effect); err != nil {
+			return err
+		}
+		if update.EffectsV2 != nil {
 			delete(action, "effects")
-			action["effects_v2"] = map[string]any{"action": map[string]string{"effect": s.Effect}}
-		} else if l.Effects != nil && slices.Contains(l.Effects.EffectValues, s.Effect) {
-			delete(action, "effects_v2")
-			action["effects"] = EffectsState{Effect: s.Effect}
+			action["effects_v2"] = update.EffectsV2
 		} else {
-			return fmt.Errorf("%s does not support effect %q", l.Name(), s.Effect)
+			delete(action, "effects_v2")
+			action["effects"] = update.Effects
 		}
 	}
 	return nil

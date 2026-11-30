@@ -81,7 +81,7 @@ func TestCompletionCoversEveryCommandGroup(t *testing.T) {
 		{[]string{"smart-scene", "update", ""}, []string{"Office/Natural light", "Kitchen/Natural light"}},
 		{[]string{"automation", "update", ""}, []string{"Weekday wake-up"}},
 		{[]string{"device", "get", ""}, []string{"Hallway sensor", "Hue Bridge"}},
-		{[]string{"sensor", "update", ""}, []string{"Hallway sensor"}},
+		{[]string{"sensor", "update", ""}, []string{motionID, temperatureID}},
 		{[]string{"light", "update", "Desk Lamp", "--effect", ""}, []string{"none", "candle", "fire"}},
 		{[]string{"zone", "update", ""}, []string{"Downstairs"}},
 		{[]string{"scene", "list", "--group", ""}, []string{"Office", "Kitchen", "Downstairs"}},

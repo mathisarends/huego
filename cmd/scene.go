@@ -2,10 +2,6 @@ package cmd
 
 import (
 	"encoding/json"
-	"fmt"
-	"maps"
-	"slices"
-	"strings"
 
 	"github.com/mathisarends/huego/internal/hue"
 	"github.com/spf13/cobra"
@@ -29,35 +25,13 @@ var sceneListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		scenes, err := client.Scenes.ListWithGroupNames(cmd.Context())
+		group, _ := cmd.Flags().GetString("group")
+		scenes, err := client.Scenes.ListInGroup(cmd.Context(), group)
 		if err != nil {
 			return err
 		}
-		if group, _ := cmd.Flags().GetString("group"); group != "" {
-			if scenes, err = inGroup(scenes, group, "scenes", func(s hue.Scene) string { return s.GroupName }); err != nil {
-				return err
-			}
-		}
 		return writeList(cmd, mapViews(scenes, newSceneView), sceneListing)
 	},
-}
-
-// inGroup keeps the items of the room or zone named group; kind names the
-// items in the error when the group has none.
-func inGroup[T any](items []T, group, kind string, groupOf func(T) string) ([]T, error) {
-	var matched []T
-	groups := map[string]bool{}
-	for _, item := range items {
-		groups[groupOf(item)] = true
-		if strings.EqualFold(groupOf(item), strings.TrimSpace(group)) {
-			matched = append(matched, item)
-		}
-	}
-	if matched == nil {
-		known := slices.Sorted(maps.Keys(groups))
-		return nil, &hue.ResourceNotFoundError{Message: fmt.Sprintf("no room or zone named %q has %s. Known: %s", group, kind, strings.Join(known, ", "))}
-	}
-	return matched, nil
 }
 
 var sceneGetCmd = &cobra.Command{
