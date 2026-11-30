@@ -210,6 +210,10 @@ func orDash(value string) string {
 }
 
 func writeResponse(cmd *cobra.Command, target string, resp hue.APIResponse[hue.ResourceIdentifier]) error {
+	return writeMutationResponse(cmd, "Updated", target, resp)
+}
+
+func writeMutationResponse(cmd *cobra.Command, verb, target string, resp hue.APIResponse[hue.ResourceIdentifier]) error {
 	written, err := writeJSON(cmd, resp)
 	if err != nil {
 		return err
@@ -224,6 +228,6 @@ func writeResponse(cmd *cobra.Command, target string, resp hue.APIResponse[hue.R
 	if written {
 		return nil
 	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated %q (%d resource(s)).\n", target, len(resp.Data))
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %q (%d resource(s)).\n", verb, target, len(resp.Data))
 	return nil
 }

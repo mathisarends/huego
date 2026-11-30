@@ -44,7 +44,7 @@ override the saved values. `HUEGO_CONFIG_DIR` moves the config directory.
 | `light` | `list`, `get`, `effect`, and the control vocabulary below |
 | `room`, `zone` | `list`, `get`, and the control vocabulary, applied through the group's `grouped_light` in one bridge call |
 | `home` | `get` and the control vocabulary for every light on the bridge |
-| `scene` | `list [--group <room or zone>]`, `get`, `activate [-b] [-t] [--dynamic]` |
+| `scene` | `list`, `get`, `create`, `update`, `activate`, `delete` |
 | `smart-scene` | `list [--group …]`, `get`, `activate`, `deactivate` — scenes that follow the time of day |
 | `automation` | `list`, `get`, `enable`, `disable` — wake-ups, timers, and other Hue automations |
 | `device` | `list`, `get` — product, model, firmware, connectivity, battery, services |
@@ -92,6 +92,40 @@ huego smart-scene activate "Office/Natural light"
 huego automation disable "Weekday wake-up"
 huego api get behavior_instance/<id>
 ```
+
+### Creating and editing scenes
+
+Identify the room or zone and give each light its own settings. The command
+below saves both actions in one request. Only the named lights and supplied
+settings are included. Names and UUIDs both work, and flags can be repeated.
+
+```sh
+huego scene create Reading --room "Living room" --on Armchair --temperature Armchair=2700 --brightness Armchair=65 --on Sofa --color Sofa=gold --brightness Sofa=20
+huego scene get "Living room/Reading" --json
+huego scene update "Living room/Reading" --brightness Armchair=50 --remove-light Sofa
+huego scene activate "Living room/Reading" -t 2
+huego scene delete "Living room/Reading"
+```
+
+With names containing spaces, quote the entire assignment, e.g.
+`--brightness "Desk lamp=40"`. `update` uses the same lighting flags and
+preserves the other saved actions. A color or temperature change replaces
+the light's previous color mode and effect. Use `--effect` to select an effect.
+
+```sh
+huego scene create Evening --room Office --capture
+huego scene create Sunset --from Office/Evening --palette orange,pink,purple --speed 0.4 --auto-dynamic
+huego scene update Office/Sunset --capture --name Dusk
+```
+
+`--capture` starts with all current lights in the group. `--from` starts
+with a saved scene in its original group. Light flags can override either
+starting point before the scene is written.
+
+`get --json` shows the stored actions, palette and playback settings.
+After activation, `light get <light> --json` reports the bridge's current
+state. Use `room off` or `zone off` to switch off the group's lights.
+Serialize edits to the same scene, since Hue writes its actions as one array.
 
 ## Scripts and agents
 
