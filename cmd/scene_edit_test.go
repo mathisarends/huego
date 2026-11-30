@@ -83,14 +83,14 @@ func TestSceneEditWrites(t *testing.T) {
 		args               []string
 		contains, absent   []string
 	}{
-		{"snapshot", "POST", "scene", []string{"snapshot", "Evening", "--room", "Office"}, []string{`"name":"Evening"`, `"on":false`, `"brightness":12`, `"mirek":250`, `"gradient"`, `"effects_v2":{"action":{"effect":"sparkle","parameters":{"speed":0.4}}}`}, []string{"min_dim_level", "points_capable", "mirek_valid", "gamut_type", "outside"}},
-		{"create overrides", "POST", "scene", []string{"create", "Color", "--zone", "Office", "--light", "Desk", "--light", "a", "--on", "--color", "red", "-b", "0", "-t", "2", "--effect", "candle"}, []string{`"rtype":"zone"`, `"duration":2000`, `"on":true`, `"brightness":0`, `"effect":"candle"`, `"color"`}, []string{`"rid":"b"`, "color_temperature"}},
+		{"snapshot", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--capture"}, []string{`"name":"Evening"`, `"on":false`, `"brightness":12`, `"mirek":250`, `"gradient"`, `"effects_v2":{"action":{"effect":"sparkle","parameters":{"speed":0.4}}}`}, []string{"min_dim_level", "points_capable", "mirek_valid", "gamut_type", "outside"}},
+		{"new multi-light scene", "POST", "scene", []string{"create", "Color", "--zone", "Office", "--on", "Desk", "--off", "Strip", "--color", "Desk=red", "--brightness", "a=0", "--transition", "Desk=2", "--effect", "Desk=candle"}, []string{`"rtype":"zone"`, `"duration":2000`, `"on":true`, `"brightness":0`, `"effect":"candle"`, `"color"`}, []string{"gradient", "sparkle", "color_temperature", "outside"}},
 		{"update playback", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--name", "Evening", "--palette", "gold,pink", "--speed", "0", "--auto-dynamic=false"}, []string{`"speed":0`, `"auto_dynamic":false`, `"name":"Evening"`, `"palette"`}, []string{"actions", "group"}},
 		{"recapture", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--capture"}, []string{`"rid":"b"`, `"effect":"sparkle"`}, []string{"metadata", "retired"}},
-		{"edit one", "PUT", "scene/" + sceneEditID, []string{"set-light", "Reading", "Desk", "--temperature", "3000", "--off", "--effect", "none"}, []string{`"future_feature":{"value":5}`, `"gradient":{"mode":"old"}`, `"on":false`, `"effect":"no_effect"`, `"color_temperature"`}, []string{`"color":`, "palette"}},
-		{"add one", "PUT", "scene/" + sceneEditID, []string{"set-light", "Reading", "Strip", "--effect", "sparkle"}, []string{`"rid":"b"`, `"effects_v2":{"action":{"effect":"sparkle"}}`}, nil},
-		{"remove", "PUT", "scene/" + sceneEditID, []string{"remove-light", "Reading", "retired"}, []string{"future_feature"}, []string{"retired"}},
-		{"clone", "POST", "scene", []string{"clone", "Reading", "Copy"}, []string{`"appdata":"saved"`, `"auto_dynamic":false`, `"speed":0.4`, `"name":"Copy"`, "future_feature"}, []string{"status", sceneEditID}},
+		{"edit one", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--temperature", "Desk=3000", "--off", "Desk", "--effect", "Desk=none"}, []string{`"future_feature":{"value":5}`, `"gradient":{"mode":"old"}`, `"on":false`, `"effect":"no_effect"`, `"color_temperature"`}, []string{`"color":`, "palette"}},
+		{"add one", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--effect", "Strip=sparkle"}, []string{`"rid":"b"`, `"effects_v2":{"action":{"effect":"sparkle"}}`}, nil},
+		{"remove", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--remove-light", "retired"}, []string{"future_feature"}, []string{"retired"}},
+		{"clone", "POST", "scene", []string{"create", "Copy", "--from", "Reading"}, []string{`"appdata":"saved"`, `"auto_dynamic":false`, `"speed":0.4`, `"name":"Copy"`, "future_feature"}, []string{"status", sceneEditID}},
 		{"delete", "DELETE", "scene/" + sceneEditID, []string{"delete", "Reading"}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,21 +126,30 @@ func TestSceneEditorRejectsInvalidWrites(t *testing.T) {
 	for _, args := range [][]string{
 		{"create", "Evening"},
 		{"create", "Evening", "--room", "Office", "--zone", "Office"},
-		{"create", " ", "--room", "Office"},
-		{"create", "Reading", "--room", "Office"},
-		{"create", "Test", "--room", "Office", "--light", "outside"},
-		{"create", "Test", "--room", "Office", "--light", "Strip", "--temperature", "3000"},
-		{"set-light", "Reading", "Desk", "--temperature", "2000"},
-		{"set-light", "Reading", "Desk", "--color", "bad-color"},
-		{"set-light", "Reading", "Desk", "--color", "blue", "--temperature", "3000"},
-		{"set-light", "Reading", "Desk", "--on", "--off"},
-		{"set-light", "Reading", "Desk"},
-		{"set-light", "Reading", "Desk", "-b", "NaN"},
-		{"set-light", "Reading", "Strip", "-b", "20"},
-		{"set-light", "Reading", "Strip", "--color", "red"},
-		{"set-light", "Reading", "Desk", "--effect", "unsupported"},
-		{"remove-light", "Reading", "Strip"},
-		{"remove-light", "Reading", "unknown"},
+		{"create", " ", "--room", "Office", "--on", "Desk"},
+		{"create", "Evening", "--room", "Office"},
+		{"create", "Reading", "--room", "Office", "--on", "Desk"},
+		{"create", "New", "--from", "Reading", "--room", "Office"},
+		{"create", "Test", "--room", "Office", "--on", "outside"},
+		{"create", "Test", "--room", "Office", "--temperature", "Strip=3000"},
+		{"update", "Reading", "--temperature", "Desk=2000"},
+		{"update", "Reading", "--color", "Desk=bad-color"},
+		{"update", "Reading", "--color", "Desk=blue", "--temperature", "Desk=3000"},
+		{"update", "Reading", "--on", "Desk", "--off", "a"},
+		{"update", "Reading", "--brightness", "Desk=NaN"},
+		{"update", "Reading", "--brightness", "Strip=20"},
+		{"update", "Reading", "--brightness", "Desk=10", "--brightness", "a=20"},
+		{"update", "Reading", "--brightness", "Desk"},
+		{"update", "Reading", "--brightness", "Desk="},
+		{"update", "Reading", "--brightness", "Desk=200"},
+		{"update", "Reading", "--transition", "Desk=NaN"},
+		{"update", "Reading", "--transition", "Desk=bad"},
+		{"update", "Reading", "--temperature", "Desk=bad"},
+		{"update", "Reading", "--color", "Strip=red"},
+		{"update", "Reading", "--effect", "Desk=unsupported"},
+		{"update", "Reading", "--remove-light", "Strip"},
+		{"update", "Reading", "--remove-light", "unknown"},
+		{"update", "Reading", "--remove-light", "Desk", "--on", "a"},
 		{"update", "Reading"},
 		{"update", "Reading", "--palette", "bad-color"},
 		{"update", "Reading", "--speed", "NaN"},
@@ -164,8 +173,8 @@ func TestSceneEditorBridgeFeedback(t *testing.T) {
 		message string
 		writes  int
 	}{
-		{"partial inventory", sceneBridge{readError: true}, []string{"create", "New", "--room", "Office"}, "partial inventory", 0},
-		{"concurrent edit", sceneBridge{changeOnReread: true}, []string{"set-light", "Reading", "Desk", "--on"}, "changed during the edit", 0},
+		{"partial inventory", sceneBridge{readError: true}, []string{"create", "New", "--room", "Office", "--on", "Desk"}, "partial inventory", 0},
+		{"concurrent edit", sceneBridge{changeOnReread: true}, []string{"update", "Reading", "--on", "Desk"}, "changed during the edit", 0},
 		{"rejected write", sceneBridge{writeError: true}, []string{"delete", "Reading"}, "rejected scene change", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -198,5 +207,24 @@ func TestSceneGetOffersStoredDefinition(t *testing.T) {
 		if !reflect.DeepEqual(got[key], want[key]) {
 			t.Errorf("%s = %v, want %v", key, got[key], want[key])
 		}
+	}
+}
+
+func TestCreateUsesExactlyTheRequestedLightSettings(t *testing.T) {
+	b := sceneBridge{scene: storedScene}
+	withClient(t, newFakeClient(t, b.serve))
+	_, err := execute(t, "scene", "create", "New", "--room", "Office", "--on", "Desk", "--on", "Strip", "--brightness", "a=65", "--effect", "Strip=sparkle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.writes) != 1 {
+		t.Fatalf("writes = %+v", b.writes)
+	}
+	want := []any{
+		map[string]any{"target": map[string]any{"rid": "a", "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 65.0}}},
+		map[string]any{"target": map[string]any{"rid": "b", "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "effects_v2": map[string]any{"action": map[string]any{"effect": "sparkle"}}}},
+	}
+	if got := b.writes[0].body["actions"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("actions = %#v, want %#v", got, want)
 	}
 }

@@ -3,10 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
-	"maps"
-	"math"
 	"reflect"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -21,63 +18,13 @@ func validSceneName(name string) error {
 	return nil
 }
 
-func addSceneLightFlags(c *cobra.Command) {
-	f := c.Flags()
-	f.Bool("on", false, "switch on at recall")
-	f.Bool("off", false, "switch off at recall")
-	c.MarkFlagsMutuallyExclusive("on", "off")
-	addBrightnessFlag(c)
-	addTransitionFlag(c)
-	f.String("color", "", "color name or hex value")
-	f.Int("temperature", 0, "color temperature in kelvin")
-	c.MarkFlagsMutuallyExclusive("color", "temperature")
-	f.String("effect", "", "effect name or none")
-}
-
-func sceneLightSettings(c *cobra.Command) (s hue.SceneLightSettings, err error) {
-	f := c.Flags()
-	s.Brightness, s.Transition, err = brightnessAndTransitionFlags(c)
-	if err != nil {
-		return
-	}
-	if s.Brightness != nil && math.IsNaN(*s.Brightness) || s.Transition != nil && (math.IsNaN(*s.Transition) || math.IsInf(*s.Transition, 0) || *s.Transition > math.MaxInt32/1000.0) {
-		return s, usagef("invalid brightness or transition")
-	}
-	if f.Changed("on") || f.Changed("off") {
-		on, _ := f.GetBool("on")
-		if f.Changed("off") {
-			off, _ := f.GetBool("off")
-			on = !off
-		}
-		s.On = &on
-	}
-	if f.Changed("temperature") {
-		k, _ := f.GetInt("temperature")
-		s.Kelvin = &k
-	}
-	if f.Changed("color") {
-		value, _ := f.GetString("color")
-		rgb, e := hue.ParseColor(value)
-		if e != nil {
-			return s, asUsage(e)
-		}
-		xy := hue.RGBToXY(rgb)
-		s.Color = &xy
-	}
-	s.Effect, _ = f.GetString("effect")
-	if s.Effect == "none" {
-		s.Effect = hue.EffectNone
-	}
-	return s, nil
-}
-
 func addScenePlaybackFlags(c *cobra.Command) {
 	c.Flags().Float64("speed", 0, "dynamic palette speed (0–1)")
 	c.Flags().Bool("auto-dynamic", false, "start the palette on normal activation")
 	c.Flags().StringSlice("palette", nil, "replace the palette with up to nine comma-separated color names or hex values")
 }
 
-func scenePlayback(c *cobra.Command) (w hue.SceneWrite, err error) {
+func scenePlayback(c *cobra.Command, w hue.SceneWrite) (hue.SceneWrite, error) {
 	f := c.Flags()
 	if f.Changed("speed") {
 		v, _ := f.GetFloat64("speed")
@@ -104,43 +51,13 @@ func scenePlayback(c *cobra.Command) (w hue.SceneWrite, err error) {
 			xy := hue.RGBToXY(rgb)
 			entries = append(entries, hue.LightUpdate{Color: &hue.ColorState{XY: &xy}, Dimming: &hue.DimmingState{Brightness: 100}})
 		}
-		w.Palette, err = json.Marshal(map[string]any{"color": entries, "dimming": []any{}, "color_temperature": []any{}, "effects": []any{}})
-	}
-	return
-}
-
-func captureActions(c *cobra.Command, client *hue.Client, scope hue.ResourceReference, targets []string, settings hue.SceneLightSettings) ([]hue.SceneLightAction, error) {
-	members, err := client.SceneGroupLights(c.Context(), scope)
-	if err != nil {
-		return nil, err
-	}
-	selected := members
-	if len(targets) > 0 {
-		selected = nil
-		seen := map[string]bool{}
-		for _, target := range targets {
-			light, err := hue.FindSceneLight(members, target)
-			if err != nil {
-				return nil, err
-			}
-			if !seen[light.ID] {
-				selected = append(selected, light)
-				seen[light.ID] = true
-			}
+		palette, err := json.Marshal(map[string]any{"color": entries, "dimming": []any{}, "color_temperature": []any{}, "effects": []any{}})
+		if err != nil {
+			return w, err
 		}
+		w.Palette = palette
 	}
-	if len(selected) == 0 {
-		return nil, usagef("selected group contains no lights")
-	}
-	actions := make([]hue.SceneLightAction, 0, len(selected))
-	for _, light := range selected {
-		a := light.SnapshotAction()
-		if err := settings.Apply(light, a.Action); err != nil {
-			return nil, asUsage(err)
-		}
-		actions = append(actions, a)
-	}
-	return actions, nil
+	return w, nil
 }
 
 func createScene(c *cobra.Command, client *hue.Client, w hue.SceneWrite) error {
@@ -160,49 +77,77 @@ func createScene(c *cobra.Command, client *hue.Client, w hue.SceneWrite) error {
 	return writeMutationResponse(c, "Created", w.Metadata.Name, resp)
 }
 
+func wantsSceneActions(c *cobra.Command) bool {
+	capture, _ := c.Flags().GetBool("capture")
+	return capture || hasSceneLightFlags(c) || c.Flags().Changed("remove-light")
+}
+
+func sceneStartingPoint(c *cobra.Command, client *hue.Client) (hue.Scene, error) {
+	f := c.Flags()
+	if f.Changed("from") {
+		target, _ := f.GetString("from")
+		id, err := client.Scenes.ResolveTarget(c.Context(), target)
+		if err != nil {
+			return hue.Scene{}, err
+		}
+		return client.Scenes.GetOne(c.Context(), id)
+	}
+	var scope hue.ResourceReference
+	var err error
+	if f.Changed("room") {
+		target, _ := f.GetString("room")
+		scope.RType = hue.ResourceTypeRoom
+		scope.RID, err = client.Rooms.ResolveTarget(c.Context(), target)
+	} else {
+		target, _ := f.GetString("zone")
+		scope.RType = hue.ResourceTypeZone
+		scope.RID, err = client.Zones.ResolveTarget(c.Context(), target)
+	}
+	return hue.Scene{Group: scope}, err
+}
+
 func newSceneCreateCommand() *cobra.Command {
-	c := &cobra.Command{Use: "create <name>", Aliases: []string{"snapshot"}, Short: "Create a scene from current lights (alias: snapshot), optionally overriding settings", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		if err := validSceneName(args[0]); err != nil {
-			return err
-		}
-		w, err := scenePlayback(c)
-		if err != nil {
-			return err
-		}
-		settings, err := sceneLightSettings(c)
-		if err != nil {
-			return err
-		}
-		client, err := newClient()
-		if err != nil {
-			return err
-		}
-		scope := hue.ResourceReference{RType: hue.ResourceTypeRoom}
-		if c.Flags().Changed("room") {
-			target, _ := c.Flags().GetString("room")
-			scope.RID, err = client.Rooms.ResolveTarget(c.Context(), target)
-		} else {
-			target, _ := c.Flags().GetString("zone")
-			scope.RType = hue.ResourceTypeZone
-			scope.RID, err = client.Zones.ResolveTarget(c.Context(), target)
-		}
-		if err != nil {
-			return err
-		}
-		targets, _ := c.Flags().GetStringArray("light")
-		w.Actions, err = captureActions(c, client, scope, targets, settings)
-		if err != nil {
-			return err
-		}
-		w.Group = &scope
-		w.Metadata = &hue.NamedMetadata{Name: args[0]}
-		return createScene(c, client, w)
-	}}
+	c := &cobra.Command{
+		Use: "create <name>", Short: "Create a scene with per-light settings", Args: cobra.ExactArgs(1),
+		Example: "  huego scene create Reading --room Office --on Desk --brightness Desk=65 --off Strip\n" +
+			"  huego scene create Evening --room Office --capture",
+		RunE: func(c *cobra.Command, args []string) error {
+			if err := validSceneName(args[0]); err != nil {
+				return err
+			}
+			if !c.Flags().Changed("from") && !wantsSceneActions(c) {
+				return usagef("specify light settings or use --capture to save the current group")
+			}
+			client, err := newClient()
+			if err != nil {
+				return err
+			}
+			scene, err := sceneStartingPoint(c, client)
+			if err != nil {
+				return err
+			}
+			scene.Metadata.Name = args[0]
+			w, err := scenePlayback(c, hue.SceneWrite{Group: &scene.Group, Metadata: &scene.Metadata, Actions: scene.Actions, Speed: scene.Speed, AutoDynamic: scene.AutoDynamic, Palette: scene.Palette})
+			if err != nil {
+				return err
+			}
+			if wantsSceneActions(c) {
+				w.Actions, err = sceneActions(c, client, scene)
+				if err != nil {
+					return err
+				}
+			}
+			if w.Actions == nil {
+				w.Actions = []hue.SceneLightAction{}
+			}
+			return createScene(c, client, w)
+		},
+	}
 	c.Flags().String("room", "", "room name or UUID")
 	c.Flags().String("zone", "", "zone name or UUID")
-	c.MarkFlagsOneRequired("room", "zone")
-	c.MarkFlagsMutuallyExclusive("room", "zone")
-	c.Flags().StringArray("light", nil, "include only this member light (repeatable)")
+	c.Flags().String("from", "", "copy a saved scene in its original group")
+	c.MarkFlagsOneRequired("room", "zone", "from")
+	c.MarkFlagsMutuallyExclusive("room", "zone", "from")
 	addSceneLightFlags(c)
 	addScenePlaybackFlags(c)
 	return c
@@ -210,8 +155,8 @@ func newSceneCreateCommand() *cobra.Command {
 
 type sceneOperation func(*cobra.Command, *hue.Client, string, []string) error
 
-func sceneTargetCommand(use, short string, nargs int, run sceneOperation) *cobra.Command {
-	return &cobra.Command{Use: use, Short: short, Args: cobra.ExactArgs(nargs), RunE: func(c *cobra.Command, args []string) error {
+func sceneTargetCommand(use, short string, run sceneOperation) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		client, err := newClient()
 		if err != nil {
 			return err
@@ -225,7 +170,7 @@ func sceneTargetCommand(use, short string, nargs int, run sceneOperation) *cobra
 }
 
 func updateScene(c *cobra.Command, client *hue.Client, id string, args []string) error {
-	w, err := scenePlayback(c)
+	w, err := scenePlayback(c, hue.SceneWrite{})
 	if err != nil {
 		return err
 	}
@@ -236,18 +181,26 @@ func updateScene(c *cobra.Command, client *hue.Client, id string, args []string)
 		}
 		w.Metadata = &hue.NamedMetadata{Name: name}
 	}
-	if capture, _ := c.Flags().GetBool("capture"); capture {
+	if wantsSceneActions(c) {
 		scene, err := client.Scenes.GetOne(c.Context(), id)
 		if err != nil {
 			return err
 		}
-		w.Actions, err = captureActions(c, client, scene.Group, nil, hue.SceneLightSettings{})
+		w.Actions, err = sceneActions(c, client, scene)
 		if err != nil {
 			return err
 		}
+		// Hue replaces the whole action array, including other lights' edits.
+		latest, err := client.Scenes.GetOne(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(latest.Actions, scene.Actions) {
+			return errors.New("scene actions changed during the edit; retry with the current scene")
+		}
 	}
 	if w.Metadata == nil && w.Speed == nil && w.AutoDynamic == nil && w.Palette == nil && w.Actions == nil {
-		return usagef("provide --name, --capture, --palette, --speed or --auto-dynamic")
+		return usagef("provide light edits, --capture, or scene settings to update")
 	}
 	resp, err := client.Scenes.Update(c.Context(), id, w)
 	if err != nil {
@@ -256,95 +209,18 @@ func updateScene(c *cobra.Command, client *hue.Client, id string, args []string)
 	return writeResponse(c, args[0], resp)
 }
 
-func editSceneLight(c *cobra.Command, client *hue.Client, id string, args []string) error {
-	scene, err := client.Scenes.GetOne(c.Context(), id)
-	if err != nil {
-		return err
-	}
-	members, err := client.SceneGroupLights(c.Context(), scene.Group)
-	if err != nil {
-		return err
-	}
-	light, err := hue.FindSceneLight(members, args[1])
-	// A removed device can still have an action in an old scene.
-	lightID := args[1]
-	remove := c.Name() == "remove-light"
-	if err == nil {
-		lightID = light.ID
-	} else if !remove {
-		return err
-	}
-	actions := slices.Clone(scene.Actions)
-	pos := slices.IndexFunc(actions, func(a hue.SceneLightAction) bool {
-		return a.Target.RID == lightID && a.Target.RType == hue.ResourceTypeLight
-	})
-	if remove {
-		if pos < 0 {
-			if err != nil {
-				return err
-			}
-			return usagef("scene has no action for %q", args[1])
-		}
-		actions = slices.Delete(actions, pos, pos+1)
-	} else {
-		settings, err := sceneLightSettings(c)
-		if err != nil {
-			return err
-		}
-		if settings == (hue.SceneLightSettings{}) {
-			return usagef("provide at least one light setting")
-		}
-		if pos < 0 {
-			pos = len(actions)
-			actions = append(actions, hue.SceneLightAction{Target: hue.ResourceReference{RID: lightID, RType: hue.ResourceTypeLight}})
-		}
-		actions[pos].Action = maps.Clone(actions[pos].Action)
-		if actions[pos].Action == nil {
-			actions[pos].Action = map[string]any{}
-		}
-		if err := settings.Apply(light, actions[pos].Action); err != nil {
-			return asUsage(err)
-		}
-	}
-	// Hue replaces the whole action array, including other lights' edits.
-	latest, err := client.Scenes.GetOne(c.Context(), id)
-	if err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(latest.Actions, scene.Actions) {
-		return errors.New("scene actions changed during the edit; retry with the current scene")
-	}
-	resp, err := client.Scenes.Update(c.Context(), id, hue.SceneWrite{Actions: actions})
-	if err != nil {
-		return err
-	}
-	return writeResponse(c, args[0], resp)
-}
-
 func init() {
-	update := sceneTargetCommand("update <target>", "Edit scene settings or refresh its saved lights", 1, updateScene)
+	update := sceneTargetCommand("update <target>", "Edit saved light actions and playback settings", updateScene)
 	update.Flags().String("name", "", "new scene name")
-	update.Flags().Bool("capture", false, "replace all actions with the current lights of the scene's group")
+	update.Flags().StringArray("remove-light", nil, "remove this light from the scene (repeatable)")
+	addSceneLightFlags(update)
 	addScenePlaybackFlags(update)
-	set := sceneTargetCommand("set-light <target> <light>", "Add or edit one stored light action", 2, editSceneLight)
-	addSceneLightFlags(set)
-	clone := sceneTargetCommand("clone <target> <name>", "Copy a scene in the same room or zone", 2, func(c *cobra.Command, client *hue.Client, id string, args []string) error {
-		if err := validSceneName(args[1]); err != nil {
-			return err
-		}
-		scene, err := client.Scenes.GetOne(c.Context(), id)
-		if err != nil {
-			return err
-		}
-		scene.Metadata.Name = args[1]
-		return createScene(c, client, hue.SceneWrite{Metadata: &scene.Metadata, Group: &scene.Group, Actions: scene.Actions, Speed: scene.Speed, AutoDynamic: scene.AutoDynamic, Palette: scene.Palette})
-	})
-	del := sceneTargetCommand("delete <target>", "Delete a saved scene", 1, func(c *cobra.Command, client *hue.Client, id string, args []string) error {
+	del := sceneTargetCommand("delete <target>", "Delete a saved scene", func(c *cobra.Command, client *hue.Client, id string, args []string) error {
 		resp, err := client.Scenes.Delete(c.Context(), id)
 		if err != nil {
 			return err
 		}
 		return writeMutationResponse(c, "Deleted", args[0], resp)
 	})
-	sceneCmd.AddCommand(newSceneCreateCommand(), update, clone, del, set, sceneTargetCommand("remove-light <target> <light>", "Remove a light from a saved scene", 2, editSceneLight))
+	sceneCmd.AddCommand(newSceneCreateCommand(), update, del)
 }
