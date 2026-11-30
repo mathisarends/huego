@@ -121,10 +121,6 @@ func positionalCompletion(targets nameLister) cobra.CompletionFunc {
 		switch strings.Trim(placeholders[len(args)], "[]") {
 		case "<target>", "<device>":
 			return bridgeCompletions(cmd, targets)
-		case "<color>":
-			return colorNames(), cobra.ShellCompDirectiveNoFileComp
-		case "<effect>":
-			return lightEffects(cmd, args[0])
 		case "<method>":
 			return []string{"get", "put", "post", "delete"}, cobra.ShellCompDirectiveNoFileComp
 		case "<path>":

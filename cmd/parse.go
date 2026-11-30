@@ -3,10 +3,8 @@ package cmd
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/mathisarends/huego/internal/hue"
-	"github.com/spf13/cobra"
 )
 
 func parseFloat(value, name string) (float64, error) {
@@ -45,20 +43,4 @@ func parseKelvin(value string) (int, error) {
 		return 0, fmt.Errorf("invalid kelvin %q: must be between %d and %d", value, hue.KelvinMinimum, hue.KelvinMaximum)
 	}
 	return kelvin, nil
-}
-
-func readableNumericFlagError(name string) func(*cobra.Command, error) error {
-	return func(_ *cobra.Command, err error) error {
-		message := err.Error()
-		marker := " in -"
-		index := strings.LastIndex(message, marker)
-		if index == -1 {
-			return asUsage(err)
-		}
-		value := message[index+len(marker)-1:]
-		if _, parseErr := strconv.ParseFloat(value, 64); parseErr != nil {
-			return asUsage(err)
-		}
-		return usagef("invalid %s %q: negative values are not allowed", name, value)
-	}
 }

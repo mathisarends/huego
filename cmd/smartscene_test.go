@@ -97,7 +97,7 @@ func TestSmartSceneGet(t *testing.T) {
 func TestSmartSceneSharedNameIsAmbiguous(t *testing.T) {
 	newRoutedBridge(t, smartSceneGets, nil)
 
-	_, err := execute(t, "smart-scene", "activate", "natural light")
+	_, err := execute(t, "smart-scene", "update", "natural light", "--active", "true")
 	report, code := classifyError(err)
 	if code != exitNotFound || report.Code != "ambiguous" || len(report.Candidates) != 2 || report.Candidates[0] != "Office/Natural light" {
 		t.Fatalf("report = %+v, want both qualified names as candidates", report)
@@ -108,10 +108,10 @@ func TestSmartSceneActivateAndDeactivate(t *testing.T) {
 	var puts []string
 	newRoutedBridge(t, smartSceneGets, &puts)
 
-	if _, err := execute(t, "smart-scene", "activate", "Office/Natural light"); err != nil {
+	if _, err := execute(t, "smart-scene", "update", "Office/Natural light", "--active", "true"); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
-	out, err := execute(t, "smart-scene", "deactivate", kitchenSmartID)
+	out, err := execute(t, "smart-scene", "update", kitchenSmartID, "--active", "false")
 	if err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}
@@ -167,10 +167,10 @@ func TestAutomationEnableDisable(t *testing.T) {
 	var puts []string
 	newRoutedBridge(t, automationGets, &puts)
 
-	if _, err := execute(t, "automation", "disable", "Weekday wake-up"); err != nil {
+	if _, err := execute(t, "automation", "update", "Weekday wake-up", "--enabled", "false"); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
-	if _, err := execute(t, "automation", "enable", wakeUpID); err != nil {
+	if _, err := execute(t, "automation", "update", wakeUpID, "--enabled", "true"); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
 	want := "/behavior_instance/" + wakeUpID + ` {"enabled":false}` + "\n" + "/behavior_instance/" + wakeUpID + ` {"enabled":true}`

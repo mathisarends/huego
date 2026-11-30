@@ -8,26 +8,26 @@ import (
 
 func TestBuildLightUpdateRejectsKelvinAndMirek(t *testing.T) {
 	kelvin, mirek := 2700, 300
-	_, err := buildLightUpdate(StateChange{Kelvin: &kelvin, Mirek: &mirek})
+	_, err := BuildLightUpdate(StateChange{Kelvin: &kelvin, Mirek: &mirek})
 	if err == nil {
-		t.Fatal("buildLightUpdate() error = nil, want error")
+		t.Fatal("BuildLightUpdate() error = nil, want error")
 	}
 }
 
 func TestBuildLightUpdateRejectsColorAndKelvin(t *testing.T) {
 	kelvin := 2700
 	color := ColorXY{X: 0.3, Y: 0.3}
-	_, err := buildLightUpdate(StateChange{Color: &color, Kelvin: &kelvin})
+	_, err := BuildLightUpdate(StateChange{Color: &color, Kelvin: &kelvin})
 	if err == nil {
-		t.Fatal("buildLightUpdate() error = nil, want error")
+		t.Fatal("BuildLightUpdate() error = nil, want error")
 	}
 }
 
 func TestBuildLightUpdateSetsMirekFromKelvin(t *testing.T) {
 	kelvin := 2700
-	update, err := buildLightUpdate(StateChange{Kelvin: &kelvin})
+	update, err := BuildLightUpdate(StateChange{Kelvin: &kelvin})
 	if err != nil {
-		t.Fatalf("buildLightUpdate() error = %v", err)
+		t.Fatalf("BuildLightUpdate() error = %v", err)
 	}
 	if update.ColorTemperature == nil || *update.ColorTemperature.Mirek != 370 {
 		t.Fatalf("ColorTemperature = %+v, want mirek 370", update.ColorTemperature)
@@ -36,9 +36,9 @@ func TestBuildLightUpdateSetsMirekFromKelvin(t *testing.T) {
 
 func TestBuildLightUpdateSetsTransitionDuration(t *testing.T) {
 	transition := 1.5
-	update, err := buildLightUpdate(StateChange{Transition: &transition})
+	update, err := BuildLightUpdate(StateChange{Transition: &transition})
 	if err != nil {
-		t.Fatalf("buildLightUpdate() error = %v", err)
+		t.Fatalf("BuildLightUpdate() error = %v", err)
 	}
 	if update.Dynamics == nil || *update.Dynamics.Duration != 1500 {
 		t.Fatalf("Dynamics = %+v, want duration 1500", update.Dynamics)
@@ -47,8 +47,8 @@ func TestBuildLightUpdateSetsTransitionDuration(t *testing.T) {
 
 func TestBuildLightUpdateRejectsInvalidKelvin(t *testing.T) {
 	kelvin := 0
-	if _, err := buildLightUpdate(StateChange{Kelvin: &kelvin}); err == nil {
-		t.Fatal("buildLightUpdate() error = nil, want error")
+	if _, err := BuildLightUpdate(StateChange{Kelvin: &kelvin}); err == nil {
+		t.Fatal("BuildLightUpdate() error = nil, want error")
 	}
 }
 
@@ -276,7 +276,7 @@ func TestDimRejectsOutOfRangeStep(t *testing.T) {
 
 func TestBuildLightUpdateRejectsNegativeTransition(t *testing.T) {
 	transition := -1.0
-	if _, err := buildLightUpdate(StateChange{Transition: &transition}); err == nil {
-		t.Fatal("buildLightUpdate() error = nil, want negative transition error")
+	if _, err := BuildLightUpdate(StateChange{Transition: &transition}); err == nil {
+		t.Fatal("BuildLightUpdate() error = nil, want negative transition error")
 	}
 }

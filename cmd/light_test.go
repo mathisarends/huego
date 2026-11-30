@@ -63,7 +63,7 @@ func TestLightOnCommandByName(t *testing.T) {
 	})
 	withClient(t, client)
 
-	out, err := execute(t, "light", "on", "Desk Lamp", "--brightness", "50")
+	out, err := execute(t, "light", "update", "Desk Lamp", "--on", "--brightness", "50")
 	if err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
@@ -86,7 +86,7 @@ func TestLightOnCommandReportsBridgeErrors(t *testing.T) {
 	})
 	withClient(t, client)
 
-	_, err := execute(t, "light", "on", testLightUUID)
+	_, err := execute(t, "light", "update", testLightUUID, "--on")
 	if err == nil || !strings.Contains(err.Error(), "communication issues") || !strings.Contains(err.Error(), testLightUUID) {
 		t.Fatalf("execute() error = %v, want target and bridge error", err)
 	}
@@ -100,7 +100,7 @@ func TestLightOnCommandJSONWritesResponseAndReportsBridgeErrors(t *testing.T) {
 	})
 	withClient(t, client)
 
-	out, err := execute(t, "light", "on", testLightUUID, "--json")
+	out, err := execute(t, "light", "update", testLightUUID, "--on", "--json")
 	if err == nil || !strings.Contains(err.Error(), "communication issues") {
 		t.Fatalf("execute() error = %v, want bridge error", err)
 	}
@@ -115,7 +115,7 @@ func TestLightOnCommandClientError(t *testing.T) {
 	wantErr := "no bridge configured"
 	newClient = func() (*hue.Client, error) { return nil, errors.New(wantErr) }
 
-	_, err := execute(t, "light", "on", testLightUUID)
+	_, err := execute(t, "light", "update", testLightUUID, "--on")
 	if err == nil || !strings.Contains(err.Error(), wantErr) {
 		t.Fatalf("execute() error = %v, want it to mention %q", err, wantErr)
 	}
@@ -150,7 +150,7 @@ func TestLightColorCommand(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "color", testLightUUID, "#ff0000"); err != nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--color", "#ff0000"); err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
 	if gotBody.Color == nil || gotBody.Color.XY == nil {
@@ -164,7 +164,7 @@ func TestLightColorCommandInvalidHex(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "color", testLightUUID, "not-a-color"); err == nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--color", "not-a-color"); err == nil {
 		t.Fatal("execute() error = nil, want error")
 	}
 }
@@ -181,7 +181,7 @@ func TestLightTemperatureCommand(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "temperature", testLightUUID, "2700"); err != nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--temperature", "2700"); err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
 	if gotBody.ColorTemperature == nil || *gotBody.ColorTemperature.Mirek != 370 {
@@ -195,7 +195,7 @@ func TestLightTemperatureCommandInvalidKelvin(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "temperature", testLightUUID, "not-a-number"); err == nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--temperature", "not-a-number"); err == nil {
 		t.Fatal("execute() error = nil, want error")
 	}
 }
@@ -232,7 +232,7 @@ func TestLightBrightnessCommandZeroTurnsOff(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "brightness", testLightUUID, "0"); err != nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--brightness", "0"); err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
 	if gotBody.On == nil || gotBody.On.On {
@@ -246,7 +246,7 @@ func TestLightBrightnessCommandInvalidPercent(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "brightness", testLightUUID, "not-a-number"); err == nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--brightness", "not-a-number"); err == nil {
 		t.Fatal("execute() error = nil, want error")
 	}
 }
@@ -268,7 +268,7 @@ func TestLightColorCommandNamedColor(t *testing.T) {
 	})
 	withClient(t, client)
 
-	if _, err := execute(t, "light", "color", testLightUUID, "red"); err != nil {
+	if _, err := execute(t, "light", "update", testLightUUID, "--color", "red"); err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
 	if gotBody.Color == nil || gotBody.Color.XY == nil {
@@ -282,7 +282,7 @@ func TestLightTemperatureCommandRejectsOutOfRange(t *testing.T) {
 	})
 	withClient(t, client)
 
-	_, err := execute(t, "light", "temperature", testLightUUID, "100000")
+	_, err := execute(t, "light", "update", testLightUUID, "--temperature", "100000")
 	if err == nil || !strings.Contains(err.Error(), "between 2000 and 6536") {
 		t.Fatalf("execute() error = %v, want kelvin range", err)
 	}
@@ -294,15 +294,15 @@ func TestLightBrightnessCommandRejectsOutOfRange(t *testing.T) {
 	})
 	withClient(t, client)
 
-	_, err := execute(t, "light", "brightness", testLightUUID, "150")
+	_, err := execute(t, "light", "update", testLightUUID, "--brightness", "150")
 	if err == nil || !strings.Contains(err.Error(), "between 0 and 100") {
 		t.Fatalf("execute() error = %v, want percentage range", err)
 	}
 }
 
 func TestLightBrightnessCommandExplainsNegativeValue(t *testing.T) {
-	_, err := execute(t, "light", "brightness", testLightUUID, "-5")
-	if err == nil || !strings.Contains(err.Error(), `invalid percent "-5"`) {
+	_, err := execute(t, "light", "update", testLightUUID, "--brightness", "-5")
+	if err == nil || !strings.Contains(err.Error(), `brightness must be between 0 and 100`) {
 		t.Fatalf("execute() error = %v, want readable negative-value error", err)
 	}
 	if strings.Contains(err.Error(), "unknown shorthand flag") {

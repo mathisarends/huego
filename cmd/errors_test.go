@@ -61,10 +61,10 @@ func TestUsageErrorsFromCobra(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"light", "on"}, "usage: huego light on <target>"},
-		{[]string{"light", "of", "Desk"}, `did you mean off?`},
+		{[]string{"light", "update"}, "usage: huego light update <target>"},
+		{[]string{"light", "updat", "Desk"}, `did you mean update?`},
 		{[]string{"lamp"}, `unknown command "lamp"`},
-		{[]string{"light", "on", "Desk", "--bogus"}, "unknown flag"},
+		{[]string{"light", "update", "Desk", "--bogus"}, "unknown flag"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -89,12 +89,12 @@ func TestGroupHelpListsOnlySubcommandUsage(t *testing.T) {
 		t.Errorf("light --help usage:\n%s", out)
 	}
 
-	out, err = execute(t, "light", "on", "--help")
+	out, err = execute(t, "light", "update", "--help")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "huego light on <target> [flags]") {
-		t.Errorf("light on --help usage:\n%s", out)
+	if !strings.Contains(out, "huego light update <target> [flags]") {
+		t.Errorf("light update --help usage:\n%s", out)
 	}
 }
 
@@ -126,7 +126,7 @@ func TestWantsJSONSeesTheFlagBeforeParsingFails(t *testing.T) {
 	t.Cleanup(func() { os.Args = orig })
 	resetFlags(rootCmd)
 
-	os.Args = []string{"huego", "light", "on", "--bogus", "--json"}
+	os.Args = []string{"huego", "light", "update", "--bogus", "--json"}
 	if !wantsJSON(rootCmd) {
 		t.Error("wantsJSON = false with --json after a bad flag")
 	}

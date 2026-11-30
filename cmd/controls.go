@@ -2,246 +2,194 @@ package cmd
 
 import (
 	"context"
-	"fmt"
-	"sort"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/mathisarends/huego/internal/hue"
 	"github.com/spf13/cobra"
 )
 
-// controlTarget is satisfied by *hue.Lights and by *hue.Rooms, *hue.Zones,
-// and *hue.Home, which act through their grouped_light service instead of
-// light by light.
 type controlTarget interface {
 	hue.Controllable
 	ResolveTarget(ctx context.Context, target string) (string, error)
 }
 
-type controlRequest struct {
-	ctx        context.Context
-	target     hue.Controllable
-	id         string
-	args       []string
-	brightness *float64
-	transition *float64
+type lightUpdateFlags struct {
+	on, off, toggle            bool
+	color, temperature, effect string
+	delta                      float64
 }
 
-type controlResult = hue.APIResponse[hue.ResourceIdentifier]
-
-// controlAction is one verb of the vocabulary shared by light, room, zone,
-// and home. validate runs before any bridge request so bad input never
-// causes a partial update.
-type controlAction struct {
-	use        string
-	aliases    []string
-	short      string
-	long       string
-	args       []string
-	optional   int
-	brightness bool
-	transition bool
-	validate   func(args []string) error
-	run        func(r controlRequest) (controlResult, error)
-}
-
-var controlActions = []controlAction{
-	{
-		use:        "on",
-		short:      "Turn on",
-		brightness: true,
-		transition: true,
-		run: func(r controlRequest) (controlResult, error) {
-			return hue.TurnOn(r.ctx, r.target, r.id, r.brightness, nil, r.transition)
-		},
-	},
-	{
-		use:        "off",
-		short:      "Turn off",
-		transition: true,
-		run: func(r controlRequest) (controlResult, error) {
-			return hue.TurnOff(r.ctx, r.target, r.id, r.transition)
-		},
-	},
-	{
-		use:        "toggle",
-		short:      "Turn off if on, otherwise on",
-		transition: true,
-		run: func(r controlRequest) (controlResult, error) {
-			return hue.Toggle(r.ctx, r.target, r.id, r.transition)
-		},
-	},
-	{
-		use:        "brightness",
-		aliases:    []string{"bri"},
-		short:      "Set brightness from 0 to 100; 0 turns off",
-		args:       []string{"<percent>"},
-		transition: true,
-		validate: func(args []string) error {
-			_, err := parsePercentage(args[0], "percent")
-			return err
-		},
-		run: func(r controlRequest) (controlResult, error) {
-			percent, _ := parsePercentage(r.args[0], "percent")
-			return hue.SetBrightness(r.ctx, r.target, r.id, percent, r.transition)
-		},
-	},
-	{
-		use:      "brighten",
-		aliases:  []string{"up"},
-		short:    "Raise brightness by a step (default 10) and turn on",
-		args:     []string{"[step]"},
-		optional: 1,
-		validate: validateStep,
-		run: func(r controlRequest) (controlResult, error) {
-			return hue.Brighten(r.ctx, r.target, r.id, stepArg(r.args))
-		},
-	},
-	{
-		use:      "dim",
-		aliases:  []string{"down"},
-		short:    "Lower brightness by a step (default 10), stopping at the minimum",
-		args:     []string{"[step]"},
-		optional: 1,
-		validate: validateStep,
-		run: func(r controlRequest) (controlResult, error) {
-			return hue.Dim(r.ctx, r.target, r.id, stepArg(r.args))
-		},
-	},
-	{
-		use:        "color",
-		aliases:    []string{"colour"},
-		short:      "Set a color by name, #rgb, or #rrggbb",
-		long:       "Set a color by name, #rgb, or #rrggbb.\n\nColor names: " + strings.Join(colorNames(), ", "),
-		args:       []string{"<color>"},
-		brightness: true,
-		transition: true,
-		validate: func(args []string) error {
-			_, err := hue.ParseColor(args[0])
-			return err
-		},
-		run: func(r controlRequest) (controlResult, error) {
-			rgb, _ := hue.ParseColor(r.args[0])
-			return hue.SetRGB(r.ctx, r.target, r.id, rgb, r.brightness, r.transition)
-		},
-	},
-	{
-		use:        "temperature",
-		aliases:    []string{"temp", "ct"},
-		short:      fmt.Sprintf("Set a white color temperature in kelvin (%d-%d)", hue.KelvinMinimum, hue.KelvinMaximum),
-		args:       []string{"<kelvin>"},
-		brightness: true,
-		transition: true,
-		validate: func(args []string) error {
-			_, err := parseKelvin(args[0])
-			return err
-		},
-		run: func(r controlRequest) (controlResult, error) {
-			kelvin, _ := parseKelvin(r.args[0])
-			return hue.SetColorTemperature(r.ctx, r.target, r.id, kelvin, r.brightness, r.transition)
-		},
-	},
-	{
-		use:   "identify",
-		short: "Make the lights breathe so they can be found physically",
-		run: func(r controlRequest) (controlResult, error) {
-			return hue.Identify(r.ctx, r.target, r.id)
-		},
-	},
-}
-
-// addControlCommands attaches the shared control vocabulary to a parent
-// command. With targeted, every command takes a name or UUID as its first
-// argument; without, the target is implicit (home).
 func addControlCommands(parent *cobra.Command, target func(*hue.Client) controlTarget, targeted bool) {
-	for _, action := range controlActions {
-		parent.AddCommand(newControlCommand(action, target, targeted))
-	}
-}
-
-func newControlCommand(action controlAction, target func(*hue.Client) controlTarget, targeted bool) *cobra.Command {
-	positional := action.args
+	suffix := ""
+	count := 0
 	if targeted {
-		positional = append([]string{"<target>"}, positional...)
+		suffix = " <target>"
+		count = 1
 	}
-	maxArgs := len(positional)
-	argsCheck := cobra.RangeArgs(maxArgs-action.optional, maxArgs)
-	if action.optional == 0 {
-		argsCheck = cobra.ExactArgs(maxArgs)
+	label := func(args []string) string {
+		if targeted {
+			return args[0]
+		}
+		return parent.Name()
 	}
-
-	cmd := &cobra.Command{
-		Use:     strings.Join(append([]string{action.use}, positional...), " "),
-		Aliases: action.aliases,
-		Short:   action.short,
-		Long:    action.long,
-		Args:    argsCheck,
+	var options lightUpdateFlags
+	update := &cobra.Command{
+		Use:   "update" + suffix,
+		Short: "Apply light settings together",
+		Args:  cobra.ExactArgs(count),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			label := cmd.Parent().Name()
-			if targeted {
-				label, args = args[0], args[1:]
+			patch, err := options.patch(cmd)
+			if err != nil {
+				return err
 			}
-			if action.validate != nil {
-				if err := action.validate(args); err != nil {
-					return asUsage(err)
+			name := label(args)
+			client, id, err := resolveTarget(cmd, target, name)
+			if err != nil {
+				return err
+			}
+			if patch.Effects != nil {
+				light, err := client.Lights.GetOne(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				effects := light.SupportedEffects()
+				if len(effects) == 0 {
+					return usagef("light %q does not support effects", light.Name())
+				}
+				if effect := patch.Effects.Effect; effect != hue.EffectNone && !slices.Contains(effects, effect) {
+					return usagef("light %q does not support effect %q; supported: %s, none", light.Name(), effect, strings.Join(effects, ", "))
 				}
 			}
-			brightness, transition, err := brightnessAndTransitionFlags(cmd)
+			if options.toggle {
+				on, err := target(client).IsOn(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+				patch.On = &hue.OnState{On: !on}
+			}
+			resp, err := target(client).Apply(cmd.Context(), id, patch)
 			if err != nil {
 				return err
 			}
-			client, id, err := resolveTarget(cmd, target, label)
-			if err != nil {
-				return err
-			}
-			resp, err := action.run(controlRequest{
-				ctx: cmd.Context(), target: target(client), id: id, args: args,
-				brightness: brightness, transition: transition,
-			})
-			if err != nil {
-				return err
-			}
-			return writeResponse(cmd, label, resp)
+			return writeResponse(cmd, name, resp)
 		},
 	}
-	if action.brightness {
-		addBrightnessFlag(cmd)
-	}
-	if action.transition {
-		addTransitionFlag(cmd)
-	}
-	if len(action.args) > 0 {
-		cmd.SetFlagErrorFunc(readableNumericFlagError(strings.Trim(action.args[0], "<>[]")))
-	}
-	return cmd
-}
-
-func validateStep(args []string) error {
-	if len(args) == 0 {
-		return nil
-	}
-	step, err := parsePercentage(args[0], "step")
-	if err != nil {
-		return err
-	}
-	if step == 0 {
-		return fmt.Errorf("invalid step %q: must be greater than 0", args[0])
-	}
-	return nil
-}
-
-func stepArg(args []string) float64 {
-	if len(args) == 0 {
-		return 0
-	}
-	step, _ := parsePercentage(args[0], "step")
-	return step
-}
-
-func colorNames() []string {
+	flags := update.Flags()
+	flags.BoolVar(&options.on, "on", false, "turn on")
+	flags.BoolVar(&options.off, "off", false, "turn off")
+	flags.BoolVar(&options.toggle, "toggle", false, "invert the current power state")
+	flags.Float64Var(&options.delta, "brightness-delta", 0, "relative brightness change in percentage points (-100 to 100)")
 	names := hue.ColorNames()
-	sort.Strings(names)
-	return names
+	slices.Sort(names)
+	flags.StringVar(&options.color, "color", "", "hex RGB or color name ("+strings.Join(names, ", ")+")")
+	flags.StringVar(&options.temperature, "temperature", "", "white color temperature in kelvin (2000-6536)")
+	addBrightnessFlag(update)
+	addTransitionFlag(update)
+	_ = update.RegisterFlagCompletionFunc("color", cobra.FixedCompletions(names, cobra.ShellCompDirectiveNoFileComp))
+	if parent == lightCmd {
+		flags.StringVar(&options.effect, "effect", "", "light effect name, or none to stop")
+		_ = update.RegisterFlagCompletionFunc("effect", func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+			if len(args) != 1 {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return lightEffects(cmd, args[0])
+		})
+	}
+
+	identify := &cobra.Command{
+		Use:   "identify" + suffix,
+		Short: "Make the lights breathe so they can be found physically",
+		Args:  cobra.ExactArgs(count),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := label(args)
+			client, id, err := resolveTarget(cmd, target, name)
+			if err != nil {
+				return err
+			}
+			resp, err := hue.Identify(cmd.Context(), target(client), id)
+			if err != nil {
+				return err
+			}
+			return writeResponse(cmd, name, resp)
+		},
+	}
+	parent.AddCommand(update, identify)
+}
+
+func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
+	var patch hue.LightUpdate
+	flags := cmd.Flags()
+	brightness, transition, err := brightnessAndTransitionFlags(cmd)
+	if err != nil {
+		return patch, err
+	}
+	if o.on && o.off || o.toggle && (o.on || o.off) {
+		return patch, usagef("choose one of --on, --off and --toggle")
+	}
+	if flags.Changed("effect") && (flags.Changed("color") || flags.Changed("temperature")) {
+		return patch, usagef("choose one of --color, --temperature and --effect")
+	}
+	change := hue.StateChange{Brightness: brightness, Transition: transition}
+	if flags.Changed("color") {
+		rgb, err := hue.ParseColor(o.color)
+		if err != nil {
+			return patch, asUsage(err)
+		}
+		xy := hue.RGBToXY(rgb)
+		change.Color = &xy
+	}
+	if flags.Changed("temperature") {
+		k, err := parseKelvin(o.temperature)
+		if err != nil {
+			return patch, asUsage(err)
+		}
+		change.Kelvin = &k
+	}
+	on := !o.off
+	switch {
+	case brightness != nil && *brightness == 0:
+		if o.on || o.toggle {
+			return patch, usagef("zero brightness turns off the light")
+		}
+		on = false
+		change.Brightness = nil
+		change.On = &on
+	case o.on || o.off || brightness != nil || change.Color != nil || change.Kelvin != nil || o.delta > 0:
+		change.On = &on
+	}
+	patch, err = hue.BuildLightUpdate(change)
+	if err != nil {
+		return patch, asUsage(err)
+	}
+	if flags.Changed("brightness-delta") {
+		if brightness != nil {
+			return patch, usagef("choose either --brightness or --brightness-delta")
+		}
+		if !(o.delta >= -100 && o.delta <= 100) || o.delta == 0 {
+			return patch, usagef("--brightness-delta must be nonzero and between -100 and 100")
+		}
+		direction := hue.DimmingDeltaUp
+		if o.delta < 0 {
+			direction = hue.DimmingDeltaDown
+		}
+		patch.DimmingDelta = &hue.DimmingDelta{Action: direction, BrightnessDelta: math.Abs(o.delta)}
+	}
+	if flags.Changed("effect") {
+		effect := strings.ToLower(strings.TrimSpace(o.effect))
+		if effect == "" {
+			return patch, usagef("--effect requires a name or none")
+		}
+		if effect == "none" || effect == "off" {
+			effect = hue.EffectNone
+		}
+		patch.Effects = &hue.EffectsState{Effect: effect}
+	}
+	if patch.On == nil && patch.DimmingDelta == nil && patch.Effects == nil && !o.toggle {
+		return patch, usagef("specify a light setting to update")
+	}
+	return patch, nil
 }
 
 func resolveTarget(cmd *cobra.Command, target func(*hue.Client) controlTarget, arg string) (*hue.Client, string, error) {
@@ -270,7 +218,7 @@ func brightnessAndTransitionFlags(cmd *cobra.Command) (brightness, transition *f
 		if err != nil {
 			return nil, nil, err
 		}
-		if v < 0 || v > 100 {
+		if !(v >= 0 && v <= 100) {
 			return nil, nil, usagef("brightness must be between 0 and 100")
 		}
 		brightness = &v
@@ -280,10 +228,33 @@ func brightnessAndTransitionFlags(cmd *cobra.Command) (brightness, transition *f
 		if err != nil {
 			return nil, nil, err
 		}
-		if v < 0 {
-			return nil, nil, usagef("transition must not be negative")
+		if !(v >= 0 && v <= math.MaxInt32/1000.0) {
+			return nil, nil, usagef("transition must be between 0 and %g seconds", math.MaxInt32/1000.0)
 		}
 		transition = &v
 	}
 	return brightness, transition, nil
+}
+
+func newSwitchUpdate(use, short, flag, help string, apply func(*cobra.Command, *hue.Client, string, bool) error) *cobra.Command {
+	var value bool
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed(flag) {
+				return usagef("specify --%s true or false", flag)
+			}
+			client, err := newClient()
+			if err != nil {
+				return err
+			}
+			return apply(cmd, client, args[0], value)
+		},
+	}
+	cmd.Flags().BoolVar(&value, flag, false, help+" (`true|false`)")
+	cmd.Flags().Lookup(flag).NoOptDefVal = ""
+	_ = cmd.RegisterFlagCompletionFunc(flag, cobra.FixedCompletions([]string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp))
+	return cmd
 }

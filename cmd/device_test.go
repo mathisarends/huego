@@ -127,7 +127,7 @@ func TestSensorDisableSwitchesEverySensorOfTheDevice(t *testing.T) {
 	var puts []string
 	newDeviceBridge(t, &puts)
 
-	if _, err := execute(t, "sensor", "disable", "hallway sensor"); err != nil {
+	if _, err := execute(t, "sensor", "update", "hallway sensor", "--enabled", "false"); err != nil {
 		t.Fatalf("sensor disable: %v", err)
 	}
 	want := []string{

@@ -70,7 +70,7 @@ func TestRoomOnCommandByName(t *testing.T) {
 	})
 	withClient(t, client)
 
-	out, err := execute(t, "room", "on", "Kitchen")
+	out, err := execute(t, "room", "update", "Kitchen", "--on")
 	if err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
@@ -112,7 +112,7 @@ func TestRoomToggleCommand(t *testing.T) {
 	})
 	withClient(t, client)
 
-	out, err := execute(t, "room", "toggle", roomID)
+	out, err := execute(t, "room", "update", roomID, "--toggle")
 	if err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}

@@ -26,7 +26,7 @@ type StateChange struct {
 	Transition *float64 // seconds
 }
 
-func buildLightUpdate(change StateChange) (LightUpdate, error) {
+func BuildLightUpdate(change StateChange) (LightUpdate, error) {
 	if change.Kelvin != nil && change.Mirek != nil {
 		return LightUpdate{}, fmt.Errorf("pass either kelvin or mirek, not both")
 	}
@@ -74,7 +74,7 @@ func transitionToMilliseconds(seconds float64) int {
 }
 
 func SetState(ctx context.Context, target Controllable, id string, change StateChange) (APIResponse[ResourceIdentifier], error) {
-	update, err := buildLightUpdate(change)
+	update, err := BuildLightUpdate(change)
 	if err != nil {
 		return APIResponse[ResourceIdentifier]{}, err
 	}

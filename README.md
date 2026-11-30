@@ -41,55 +41,53 @@ override the saved values. `HUEGO_CONFIG_DIR` moves the config directory.
 
 | Command | Subcommands |
 | ------- | ----------- |
-| `light` | `list`, `get`, `effect`, and the control vocabulary below |
-| `room`, `zone` | `list`, `get`, and the control vocabulary, applied through the group's `grouped_light` in one bridge call |
-| `home` | `get` and the control vocabulary for every light on the bridge |
+| `light`, `room`, `zone` | `list`, `get`, `update`, `identify` |
+| `home` | `get`, `update`, `identify` for the whole bridge |
 | `scene` | `list`, `get`, `create`, `update`, `activate`, `delete` |
-| `smart-scene` | `list [--group …]`, `get`, `activate`, `deactivate` — scenes that follow the time of day |
-| `automation` | `list`, `get`, `enable`, `disable` — wake-ups, timers, and other Hue automations |
+| `smart-scene` | `list [--group GROUP]`, `get`, `update <target> --active BOOL` |
+| `automation` | `list`, `get`, `update <target> --enabled BOOL` |
 | `device` | `list`, `get` — product, model, firmware, connectivity, battery, services |
-| `sensor` | `list [--type …]`, `enable <device>`, `disable <device>` |
+| `sensor` | `list [--type …]`, `update <device> --enabled BOOL` |
 | `bridge` | `get` — bridge ID, address, model, firmware, time zone |
 | `events` | stream live changes, `--type` to filter |
 | `api` | raw CLIP v2 request for anything without a dedicated command |
 | `setup` | find a bridge and register huego with it |
 | `completion` | shell completion script for bash, zsh, fish, or PowerShell |
 
-### Control vocabulary
+### Updating live lights
 
-`light`, `room`, `zone`, and `home` share these commands. `home` takes no
-`<target>`.
+Use `update <target>` for a light, room, or zone. Use `home update` for the
+whole bridge. Combine the settings in one command for a single bridge write.
+Rooms, zones, and the home act through their grouped light.
 
-| Command | Flags | Notes |
-| ------- | ----- | ----- |
-| `on <target>` | `-b`, `-t` | |
-| `off <target>` | `-t` | |
-| `toggle <target>` | `-t` | |
-| `brightness <target> <0-100>` (`bri`) | `-t` | `0` turns off |
-| `brighten <target> [step]` (`up`) | | default step 10, turns on |
-| `dim <target> [step]` (`down`) | | default step 10, stops at the minimum |
-| `color <target> <color>` (`colour`) | `-b`, `-t` | name (`warm_white`, `red`, …), `#rgb`, or `#rrggbb` |
-| `temperature <target> <kelvin>` (`temp`, `ct`) | `-b`, `-t` | 2000–6536 K, limited further by the light |
-| `identify <target>` | | makes the lights breathe |
+| Flag | Meaning |
+| ---- | ------- |
+| `--on`, `--off`, `--toggle` | Choose one power operation. Toggle reads the current state first. |
+| `-b, --brightness PERCENT` | Set brightness from 0 to 100. Zero turns the lights off. |
+| `--brightness-delta POINTS` | Change brightness by a signed step, from -100 to 100. Dimming stops at the minimum. |
+| `--color COLOR`, `--temperature KELVIN` | Choose a named color, hex RGB, or white temperature (2000-6536 K). |
+| `--effect NAME` | Individual lights support effects listed by `light get`. Use `none` to stop. |
+| `-t, --transition SECONDS` | Fade to the requested settings over this duration. |
 
-`-b/--brightness` is a percentage, `-t/--transition` a fade in seconds.
+Positive brightness, brightening, color and temperature also turn the lights
+on unless you specify a power operation. Use `identify` to make the lights breathe.
+
 `<target>` is a UUID or a full name; matching ignores case and surrounding
 spaces but never guesses. Scenes and smart scenes also accept
 `<room or zone>/<name>`, since every room tends to have a "Relax". Shell
 completion fills in names from the bridge, for arguments and for `--group`.
 
 ```sh
-huego light on "Desk Lamp" -b 60
-huego light color "Desk Lamp" "#ff8800" -t 2
-huego light effect "Desk Lamp" candle
-huego room dim Kitchen 20
-huego home off -t 3
+huego light update "Desk Lamp" --color "#ff8800" --brightness 60 --transition 2
+huego light update "Desk Lamp" --effect candle
+huego room update Kitchen --brightness-delta -20
+huego home update --off --transition 3
 huego scene activate Office/Relax --dynamic
 huego sensor list --type temperature
-huego sensor disable "Hallway sensor"
+huego sensor update "Hallway sensor" --enabled false
 huego api get light/<id>
-huego smart-scene activate "Office/Natural light"
-huego automation disable "Weekday wake-up"
+huego smart-scene update "Office/Natural light" --active true
+huego automation update "Weekday wake-up" --enabled false
 huego api get behavior_instance/<id>
 ```
 
@@ -124,7 +122,8 @@ starting point before the scene is written.
 
 `get --json` shows the stored actions, palette and playback settings.
 After activation, `light get <light> --json` reports the bridge's current
-state. Use `room off` or `zone off` to switch off the group's lights.
+state. Use `room update <target> --off` or `zone update <target> --off` to switch off
+its lights.
 Serialize edits to the same scene, since Hue writes its actions as one array.
 
 ## Scripts and agents

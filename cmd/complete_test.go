@@ -15,10 +15,10 @@ func TestCompletionOffersBridgeNames(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"light", "on", ""}, "Desk Lamp"},
-		{[]string{"room", "dim", ""}, "Office"},
+		{[]string{"light", "update", ""}, "Desk Lamp"},
+		{[]string{"room", "update", ""}, "Office"},
 		{[]string{"scene", "activate", ""}, "Office/Relax"},
-		{[]string{"light", "color", "Desk Lamp", ""}, "warm_white"},
+		{[]string{"light", "update", "Desk Lamp", "--color", ""}, "warm_white"},
 		{[]string{"api", ""}, "delete"},
 	}
 	for _, tt := range tests {
@@ -33,7 +33,7 @@ func TestCompletionOffersBridgeNames(t *testing.T) {
 }
 
 func TestCompletionStopsAfterLastArgument(t *testing.T) {
-	out, err := execute(t, "__complete", "light", "on", "Desk Lamp", "")
+	out, err := execute(t, "__complete", "light", "update", "Desk Lamp", "")
 	if err != nil {
 		t.Fatalf("complete: %v", err)
 	}
@@ -78,12 +78,12 @@ func TestCompletionCoversEveryCommandGroup(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"smart-scene", "activate", ""}, []string{"Office/Natural light", "Kitchen/Natural light"}},
-		{[]string{"automation", "disable", ""}, []string{"Weekday wake-up"}},
+		{[]string{"smart-scene", "update", ""}, []string{"Office/Natural light", "Kitchen/Natural light"}},
+		{[]string{"automation", "update", ""}, []string{"Weekday wake-up"}},
 		{[]string{"device", "get", ""}, []string{"Hallway sensor", "Hue Bridge"}},
-		{[]string{"sensor", "disable", ""}, []string{"Hallway sensor"}},
-		{[]string{"light", "effect", "Desk Lamp", ""}, []string{"none", "candle", "fire"}},
-		{[]string{"zone", "on", ""}, []string{"Downstairs"}},
+		{[]string{"sensor", "update", ""}, []string{"Hallway sensor"}},
+		{[]string{"light", "update", "Desk Lamp", "--effect", ""}, []string{"none", "candle", "fire"}},
+		{[]string{"zone", "update", ""}, []string{"Downstairs"}},
 		{[]string{"scene", "list", "--group", ""}, []string{"Office", "Kitchen", "Downstairs"}},
 		{[]string{"smart-scene", "list", "--group", ""}, []string{"Office", "Downstairs"}},
 		{[]string{"api", "get", ""}, []string{"behavior_instance"}},
@@ -99,7 +99,7 @@ func TestCompletionCoversEveryCommandGroup(t *testing.T) {
 			}
 		}
 	}
-	if out, _ := execute(t, "__complete", "sensor", "disable", ""); strings.Contains(out, "Hue Bridge") {
+	if out, _ := execute(t, "__complete", "sensor", "update", ""); strings.Contains(out, "Hue Bridge") {
 		t.Errorf("sensor completion offers a device without sensors: %q", out)
 	}
 }
@@ -109,7 +109,7 @@ func TestCompletionWithoutBridgeReportsAnError(t *testing.T) {
 	t.Cleanup(func() { newClient = orig })
 	newClient = func() (*hue.Client, error) { return nil, errors.New("no bridge configured") }
 
-	for _, args := range [][]string{{"light", "on", ""}, {"light", "effect", "Desk Lamp", ""}} {
+	for _, args := range [][]string{{"light", "update", ""}, {"light", "update", "Desk Lamp", "--effect", ""}} {
 		out, err := execute(t, append([]string{"__complete"}, args...)...)
 		if err != nil {
 			t.Fatalf("complete %v: %v", args, err)
