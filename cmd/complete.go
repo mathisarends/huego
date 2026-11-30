@@ -69,6 +69,9 @@ var targetListers = map[string]nameLister{
 }
 
 var groupFlagListers = map[string]nameLister{
+	"room":  targetListers["room"],
+	"zone":  targetListers["zone"],
+	"light": targetListers["light"],
 	"group": func(ctx context.Context, c *hue.Client) ([]string, error) {
 		rooms, err := targetListers["room"](ctx, c)
 		if err != nil {
@@ -115,6 +118,8 @@ func positionalCompletion(targets nameLister) cobra.CompletionFunc {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		switch strings.Trim(placeholders[len(args)], "[]") {
+		case "<light>":
+			return bridgeCompletions(cmd, targetListers["light"])
 		case "<target>", "<device>":
 			return bridgeCompletions(cmd, targets)
 		case "<color>":

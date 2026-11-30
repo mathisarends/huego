@@ -44,7 +44,7 @@ override the saved values. `HUEGO_CONFIG_DIR` moves the config directory.
 | `light` | `list`, `get`, `effect`, and the control vocabulary below |
 | `room`, `zone` | `list`, `get`, and the control vocabulary, applied through the group's `grouped_light` in one bridge call |
 | `home` | `get` and the control vocabulary for every light on the bridge |
-| `scene` | `list [--group <room or zone>]`, `get`, `activate [-b] [-t] [--dynamic]` |
+| `scene` | `list`, `get`, `create` (alias `snapshot`), `set-light`, `remove-light`, `update`, `clone`, `activate`, `delete` |
 | `smart-scene` | `list [--group …]`, `get`, `activate`, `deactivate` — scenes that follow the time of day |
 | `automation` | `list`, `get`, `enable`, `disable` — wake-ups, timers, and other Hue automations |
 | `device` | `list`, `get` — product, model, firmware, connectivity, battery, services |
@@ -92,6 +92,33 @@ huego smart-scene activate "Office/Natural light"
 huego automation disable "Weekday wake-up"
 huego api get behavior_instance/<id>
 ```
+
+### Creating and editing scenes
+
+```sh
+huego scene snapshot Evening --room "Living room"
+huego scene create Reading --room "Living room" --light "Armchair" --on --temperature 2700 -b 65
+huego scene set-light "Living room/Reading" "Sofa" --on --color gold -b 20
+huego scene get "Living room/Reading" --json
+huego scene clone "Living room/Reading" Sunset
+huego scene update "Living room/Sunset" --palette orange,pink,purple --speed 0.4 --auto-dynamic
+huego scene activate "Living room/Sunset" -t 2
+huego scene remove-light "Living room/Sunset" "Sofa"
+huego scene delete "Living room/Sunset"
+```
+
+`create` and `snapshot` save the current state of every light in the selected
+room or zone. Repeat `--light` to select a subset. Light names resolve within
+that group. Editing a saved scene takes effect the next time it is recalled.
+`update --name` renames it. `update --capture` replaces its light actions
+with a fresh snapshot of the entire group and keeps its playback settings.
+`set-light` adds or edits one action. A new color or temperature replaces the
+previous color mode and effect. Use `--effect` to select a supported effect.
+
+`get --json` shows the stored actions, palette and playback settings.
+After activation, `light get <light> --json` reports the bridge's current
+state. Use `room off` or `zone off` to switch off the group's lights.
+Serialize edits to the same scene, since Hue writes its actions as one array.
 
 ## Scripts and agents
 

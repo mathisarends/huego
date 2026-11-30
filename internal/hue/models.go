@@ -1,5 +1,7 @@
 package hue
 
+import "encoding/json"
+
 // ResourceType identifies the kind of a resource or reference on the bridge.
 // Only the subset huego works with is enumerated; the bridge reports many more.
 type ResourceType string
@@ -31,8 +33,10 @@ type APIResponse[T any] struct {
 }
 
 type NamedMetadata struct {
-	Name      string `json:"name"`
-	Archetype string `json:"archetype,omitempty"`
+	Name      string             `json:"name"`
+	Archetype string             `json:"archetype,omitempty"`
+	Image     *ResourceReference `json:"image,omitempty"`
+	AppData   string             `json:"appdata,omitempty"`
 }
 
 type OnState struct {
@@ -96,6 +100,19 @@ type EffectsState struct {
 }
 
 type Light struct {
+	Gradient *struct {
+		Points []json.RawMessage `json:"points"`
+		Mode   string            `json:"mode"`
+	} `json:"gradient,omitempty"`
+	EffectsV2 *struct {
+		Action struct {
+			EffectValues []string `json:"effect_values"`
+		} `json:"action"`
+		Status struct {
+			Effect     string          `json:"effect"`
+			Parameters json.RawMessage `json:"parameters,omitempty"`
+		} `json:"status"`
+	} `json:"effects_v2,omitempty"`
 	ID               string                 `json:"id"`
 	Metadata         NamedMetadata          `json:"metadata"`
 	Owner            ResourceReference      `json:"owner"`
@@ -272,11 +289,15 @@ type SceneStatus struct {
 }
 
 type Scene struct {
-	ID        string            `json:"id"`
-	Metadata  NamedMetadata     `json:"metadata"`
-	Group     ResourceReference `json:"group"`
-	Status    *SceneStatus      `json:"status,omitempty"`
-	GroupName string            `json:"-"`
+	Actions     []SceneLightAction `json:"actions,omitempty"`
+	Palette     json.RawMessage    `json:"palette,omitempty"`
+	Speed       *float64           `json:"speed,omitempty"`
+	AutoDynamic *bool              `json:"auto_dynamic,omitempty"`
+	ID          string             `json:"id"`
+	Metadata    NamedMetadata      `json:"metadata"`
+	Group       ResourceReference  `json:"group"`
+	Status      *SceneStatus       `json:"status,omitempty"`
+	GroupName   string             `json:"-"`
 }
 
 func (s Scene) Name() string { return s.Metadata.Name }

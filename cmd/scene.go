@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,7 +14,7 @@ import (
 var sceneCmd = &cobra.Command{
 	Use:     "scene",
 	Aliases: []string{"scenes"},
-	Short:   "Inspect and activate scenes",
+	Short:   "Create, edit, inspect, and activate scenes",
 }
 
 var sceneListCmd = &cobra.Command{
@@ -81,7 +82,22 @@ var sceneGetCmd = &cobra.Command{
 			return err
 		}
 		view := newSceneView(scene)
-		return writeDetails(cmd, view, view.fields())
+		details := struct {
+			sceneView
+			Actions     []hue.SceneLightAction `json:"actions"`
+			Palette     json.RawMessage        `json:"palette,omitempty"`
+			Speed       *float64               `json:"speed,omitempty"`
+			AutoDynamic *bool                  `json:"auto_dynamic,omitempty"`
+		}{view, scene.Actions, scene.Palette, scene.Speed, scene.AutoDynamic}
+		fields := view.fields()
+		for _, action := range scene.Actions {
+			state, err := json.Marshal(action.Action)
+			if err != nil {
+				return err
+			}
+			fields = append(fields, field{action.Target.RID, string(state)})
+		}
+		return writeDetails(cmd, details, fields)
 	},
 }
 

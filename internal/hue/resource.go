@@ -2,6 +2,7 @@ package hue
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -15,24 +16,31 @@ type resourceNamespace[T named] struct {
 	resourceType string
 }
 
-func (r resourceNamespace[T]) List(ctx context.Context) ([]T, error) {
+func (r resourceNamespace[T]) read(ctx context.Context, path string) ([]T, error) {
 	var resp APIResponse[T]
-	if err := r.client.get(ctx, r.resourceType, &resp); err != nil {
+	if err := r.client.get(ctx, path, &resp); err != nil {
 		return nil, err
+	}
+	if len(resp.Errors) > 0 {
+		return nil, fmt.Errorf("cannot read %s: %s", path, resp.Errors[0].Description)
 	}
 	return resp.Data, nil
 }
 
+func (r resourceNamespace[T]) List(ctx context.Context) ([]T, error) {
+	return r.read(ctx, r.resourceType)
+}
+
 func (r resourceNamespace[T]) GetOne(ctx context.Context, id string) (T, error) {
 	var zero T
-	var resp APIResponse[T]
-	if err := r.client.get(ctx, r.resourceType+"/"+id, &resp); err != nil {
+	items, err := r.read(ctx, r.resourceType+"/"+id)
+	if err != nil {
 		return zero, err
 	}
-	if len(resp.Data) == 0 {
+	if len(items) == 0 {
 		return zero, newResourceNotFoundError("no %s with ID %s", r.resourceType, id)
 	}
-	return resp.Data[0], nil
+	return items[0], nil
 }
 
 func (r resourceNamespace[T]) FindByName(ctx context.Context, name string) (T, error) {
