@@ -70,7 +70,7 @@ func TestZoneOffCommandByName(t *testing.T) {
 	})
 	withClient(t, client)
 
-	out, err := execute(t, "zone", "off", "Upstairs")
+	out, err := execute(t, "zone", "update", "Upstairs", "--off")
 	if err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}

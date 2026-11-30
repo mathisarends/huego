@@ -9,7 +9,7 @@ var homeCmd = &cobra.Command{
 	Use:   "home",
 	Short: "Inspect and control every light on the bridge at once",
 	Long: "Inspect and control every light on the bridge at once through the bridge_home group.\n" +
-		"Control commands take no target: \"huego home off\" switches off the whole home.",
+		"Control commands take no target: \"huego home update --off\" switches off the whole home.",
 }
 
 var homeGetCmd = &cobra.Command{

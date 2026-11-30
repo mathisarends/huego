@@ -107,27 +107,18 @@ var automationGetCmd = &cobra.Command{
 	},
 }
 
-func newAutomationSwitchCommand(use, short string, enabled bool) *cobra.Command {
-	return &cobra.Command{
-		Use:   use + " <target>",
-		Short: short,
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := newClient()
-			if err != nil {
-				return err
-			}
-			id, err := client.Automations.ResolveTarget(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			resp, err := client.Automations.SetEnabled(cmd.Context(), id, enabled)
-			if err != nil {
-				return err
-			}
-			return writeResponse(cmd, args[0], resp)
-		},
-	}
+func newAutomationUpdateCommand() *cobra.Command {
+	return newSwitchUpdate("update <target>", "Update an automation", "enabled", "enable or disable the automation", func(cmd *cobra.Command, client *hue.Client, target string, enabled bool) error {
+		id, err := client.Automations.ResolveTarget(cmd.Context(), target)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Automations.SetEnabled(cmd.Context(), id, enabled)
+		if err != nil {
+			return err
+		}
+		return writeResponse(cmd, target, resp)
+	})
 }
 
 func init() {
@@ -135,8 +126,7 @@ func init() {
 	automationCmd.AddCommand(
 		automationListCmd,
 		automationGetCmd,
-		newAutomationSwitchCommand("enable", "Turn an automation on", true),
-		newAutomationSwitchCommand("disable", "Turn an automation off without deleting it", false),
+		newAutomationUpdateCommand(),
 	)
 	rootCmd.AddCommand(automationCmd)
 }

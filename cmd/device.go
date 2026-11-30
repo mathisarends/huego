@@ -274,29 +274,18 @@ func sensorTypeNames() string {
 	return strings.Join(names, ", ")
 }
 
-func newSensorSwitchCommand(use, short string, enabled bool) *cobra.Command {
-	return &cobra.Command{
-		Use:   use + " <device>",
-		Short: short,
-		Long: short + ".\ndevice is the device's name or ID, or the ID of one of its sensors.\n" +
-			"A disabled motion sensor no longer triggers its automations.",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := newClient()
-			if err != nil {
-				return err
-			}
-			device, err := client.Devices.FindDetailed(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			resp, err := client.Devices.SetSensorsEnabled(cmd.Context(), device, enabled)
-			if err != nil {
-				return err
-			}
-			return writeResponse(cmd, device.GetName(), resp)
-		},
-	}
+func newSensorUpdateCommand() *cobra.Command {
+	return newSwitchUpdate("update <device>", "Update all switchable sensors on a device by device name, device ID, or sensor ID", "enabled", "enable or disable the device's sensors", func(cmd *cobra.Command, client *hue.Client, target string, enabled bool) error {
+		device, err := client.Devices.FindDetailed(cmd.Context(), target)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Devices.SetSensorsEnabled(cmd.Context(), device, enabled)
+		if err != nil {
+			return err
+		}
+		return writeResponse(cmd, device.GetName(), resp)
+	})
 }
 
 type bridgeView struct {
@@ -362,8 +351,7 @@ func init() {
 	sensorListCmd.Flags().StringSlice("type", nil, "only these sensor types: "+sensorTypeNames())
 	sensorCmd.AddCommand(
 		sensorListCmd,
-		newSensorSwitchCommand("enable", "Turn on all sensors of a device, like the Hue app's sensor switch", true),
-		newSensorSwitchCommand("disable", "Turn off all sensors of a device, like the Hue app's sensor switch", false),
+		newSensorUpdateCommand(),
 	)
 
 	bridgeCmd.AddCommand(bridgeGetCmd)

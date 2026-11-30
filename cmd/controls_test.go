@@ -73,7 +73,7 @@ func TestHomeOffSwitchesBridgeHomeGroupedLight(t *testing.T) {
 	bridge := newRecordingBridge(t, homeGets())
 	bridge.use(t)
 
-	if _, err := execute(t, "home", "off", "-t", "2"); err != nil {
+	if _, err := execute(t, "home", "update", "--off", "-t", "2"); err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
 	update, ok := bridge.puts["grouped_light/"+homeGroupedID]
@@ -91,7 +91,7 @@ func TestHomeOffSwitchesBridgeHomeGroupedLight(t *testing.T) {
 func TestHomeRejectsTargetArgument(t *testing.T) {
 	newRecordingBridge(t, homeGets()).use(t)
 
-	if _, err := execute(t, "home", "on", "Kitchen"); err == nil {
+	if _, err := execute(t, "home", "update", "--on", "Kitchen"); err == nil {
 		t.Fatal("execute() error = nil, want an argument count error")
 	}
 }
@@ -117,10 +117,10 @@ func TestDimAndBrightenSendRelativeSteps(t *testing.T) {
 		wantDelta  float64
 		wantOn     bool
 	}{
-		{[]string{"home", "dim"}, hue.DimmingDeltaDown, 10, false},
-		{[]string{"home", "down", "25"}, hue.DimmingDeltaDown, 25, false},
-		{[]string{"home", "brighten"}, hue.DimmingDeltaUp, 10, true},
-		{[]string{"home", "up", "5"}, hue.DimmingDeltaUp, 5, true},
+		{[]string{"home", "update", "--brightness-delta", "-10"}, hue.DimmingDeltaDown, 10, false},
+		{[]string{"home", "update", "--brightness-delta", "-25"}, hue.DimmingDeltaDown, 25, false},
+		{[]string{"home", "update", "--brightness-delta", "10"}, hue.DimmingDeltaUp, 10, true},
+		{[]string{"home", "update", "--brightness-delta", "5"}, hue.DimmingDeltaUp, 5, true},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -143,21 +143,39 @@ func TestDimAndBrightenSendRelativeSteps(t *testing.T) {
 
 func TestControlInputIsValidatedBeforeAnyRequest(t *testing.T) {
 	tests := [][]string{
-		{"home", "dim", "0"},
-		{"home", "dim", "150"},
-		{"home", "brightness", "abc"},
-		{"home", "color", "not-a-color"},
-		{"home", "temperature", "100"},
-		{"home", "on", "--transition", "-1"},
-		{"home", "on", "--brightness", "101"},
+		{"home", "update"},
+		{"home", "update", "--on", "--off"},
+		{"home", "update", "--off", "--toggle"},
+		{"home", "update", "--on", "--brightness", "0"},
+		{"home", "update", "--transition", "1"},
+		{"home", "update", "--brightness", "NaN"},
+		{"home", "update", "--brightness", "50", "--brightness-delta", "-20"},
+		{"home", "update", "--temperature", "2700", "--color", "red"},
+		{"home", "update", "--effect", "fire"},
+		{"light", "update", "Desk", "--effect", ""},
+		{"light", "update", "Desk", "--effect", "fire", "--color", "red"},
+		{"sensor", "update", "Desk"},
+		{"automation", "update", "Timer", "--enabled", "maybe"},
+		{"smart-scene", "update", "Office/Day"},
+		{"home", "update", "--brightness-delta", "0"},
+		{"home", "update", "--brightness-delta", "-150"},
+		{"home", "update", "--brightness", "abc"},
+		{"home", "update", "--color", "not-a-color"},
+		{"home", "update", "--temperature", "100"},
+		{"home", "update", "--on", "--transition", "-1"},
+		{"home", "update", "--on", "--brightness", "101"},
 	}
 	for _, args := range tests {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			bridge := newRecordingBridge(t, homeGets())
 			bridge.use(t)
 
-			if _, err := execute(t, args...); err == nil {
-				t.Fatal("execute() error = nil, want a validation error")
+			_, err := execute(t, args...)
+			if err == nil {
+				t.Fatal("expected a validation error")
+			}
+			if _, code := classifyError(err); code != exitUsage {
+				t.Fatalf("error %v classified as %d, want usage", err, code)
 			}
 			if len(bridge.order) != 0 {
 				t.Fatalf("requests = %v, want none", bridge.order)
@@ -192,7 +210,7 @@ func TestLightEffect(t *testing.T) {
 			bridge := newRecordingBridge(t, effectGets())
 			bridge.use(t)
 
-			if _, err := execute(t, "light", "effect", "Candle", tt.effect); err != nil {
+			if _, err := execute(t, "light", "update", "Candle", "--effect", tt.effect); err != nil {
 				t.Fatalf("execute() error = %v", err)
 			}
 			update := bridge.puts["light/"+effectLightID]
@@ -207,11 +225,28 @@ func TestLightEffectRejectsUnsupportedEffect(t *testing.T) {
 	bridge := newRecordingBridge(t, effectGets())
 	bridge.use(t)
 
-	_, err := execute(t, "light", "effect", "Candle", "sparkle")
+	_, err := execute(t, "light", "update", "Candle", "--effect", "sparkle")
 	if err == nil || !strings.Contains(err.Error(), "candle, fire") {
 		t.Fatalf("error = %v, want it to list the supported effects", err)
 	}
 	if len(bridge.puts) != 0 {
 		t.Fatalf("puts = %v, want none", bridge.puts)
+	}
+}
+
+func TestLightUpdateCombinesSettingsInOneWrite(t *testing.T) {
+	b := newRecordingBridge(t, nil)
+	b.use(t)
+	_, err := execute(t, "light", "update", plainLightID, "--color", "gold", "--brightness", "42", "--transition", "1.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "light/" + plainLightID
+	if len(b.order) != 1 || b.order[0] != "PUT "+path {
+		t.Fatalf("requests = %v, want one PUT", b.order)
+	}
+	p := b.puts[path]
+	if p.On == nil || !p.On.On || p.Color == nil || p.Color.XY == nil || p.Dimming == nil || p.Dimming.Brightness != 42 || p.Dynamics == nil || p.Dynamics.Duration == nil || *p.Dynamics.Duration != 1500 {
+		t.Fatalf("unexpected combined update: %+v", p)
 	}
 }

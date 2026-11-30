@@ -96,7 +96,7 @@ type SceneLightSettings struct {
 }
 
 func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
-	update, err := buildLightUpdate(s.StateChange)
+	update, err := BuildLightUpdate(s.StateChange)
 	if err != nil {
 		return err
 	}

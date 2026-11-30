@@ -89,28 +89,18 @@ var smartSceneGetCmd = &cobra.Command{
 	},
 }
 
-func newSmartSceneSwitchCommand(use, short string, active bool) *cobra.Command {
-	return &cobra.Command{
-		Use:   use + " <target>",
-		Short: short,
-		Long:  short + ".\ntarget is a UUID, a name, or \"<room or zone>/<smart scene>\".",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := newClient()
-			if err != nil {
-				return err
-			}
-			id, err := client.SmartScenes.ResolveTarget(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			resp, err := client.SmartScenes.SetActive(cmd.Context(), id, active)
-			if err != nil {
-				return err
-			}
-			return writeResponse(cmd, args[0], resp)
-		},
-	}
+func newSmartSceneUpdateCommand() *cobra.Command {
+	return newSwitchUpdate("update <target>", "Update a smart scene's active state", "active", "start or stop following the schedule", func(cmd *cobra.Command, client *hue.Client, target string, active bool) error {
+		id, err := client.SmartScenes.ResolveTarget(cmd.Context(), target)
+		if err != nil {
+			return err
+		}
+		resp, err := client.SmartScenes.SetActive(cmd.Context(), id, active)
+		if err != nil {
+			return err
+		}
+		return writeResponse(cmd, target, resp)
+	})
 }
 
 func init() {
@@ -119,8 +109,7 @@ func init() {
 	smartSceneCmd.AddCommand(
 		smartSceneListCmd,
 		smartSceneGetCmd,
-		newSmartSceneSwitchCommand("activate", "Start a smart scene", true),
-		newSmartSceneSwitchCommand("deactivate", "Stop a smart scene and leave its lights as they are", false),
+		newSmartSceneUpdateCommand(),
 	)
 	rootCmd.AddCommand(smartSceneCmd)
 }
