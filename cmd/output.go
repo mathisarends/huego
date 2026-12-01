@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -26,6 +27,18 @@ func encodeJSON(out io.Writer, value any) error {
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
 	return encoder.Encode(value)
+}
+
+func writeProgress(cmd *cobra.Command, event, message string, retryIn time.Duration) error {
+	if jsonEnabled(cmd) {
+		return encodeJSON(cmd.ErrOrStderr(), struct {
+			Event        string `json:"event"`
+			Message      string `json:"message"`
+			RetryAfterMS int64  `json:"retry_after_ms,omitempty"`
+		}{event, message, retryIn.Milliseconds()})
+	}
+	_, err := fmt.Fprintln(cmd.ErrOrStderr(), message)
+	return err
 }
 
 // listing describes how a list command renders its items as a table and,

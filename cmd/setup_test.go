@@ -68,20 +68,14 @@ func TestSelectBridgeRetriesOnInvalidChoice(t *testing.T) {
 	}
 }
 
-func TestPrintSetupResultWithClientKey(t *testing.T) {
+func TestPrintSetupResultShowsAddressAndPath(t *testing.T) {
 	buf := &bytes.Buffer{}
-	printSetupResult(buf, setupResult{BridgeIP: "192.168.1.10", AppKey: "app-key", ClientKey: "client-key"})
-	out := buf.String()
-	if !strings.Contains(out, "bridge_ip  = 192.168.1.10") || !strings.Contains(out, "app_key    = app-key") || !strings.Contains(out, "client_key = client-key") {
-		t.Fatalf("output = %q, want it to mention IP, app key, and client key", out)
+	if err := printSetupResult(buf, setupResult{BridgeIP: "192.168.1.10", ConfigPath: "test/bridge.json"}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestPrintSetupResultWithoutClientKey(t *testing.T) {
-	buf := &bytes.Buffer{}
-	printSetupResult(buf, setupResult{BridgeIP: "192.168.1.10", AppKey: "app-key"})
-	if strings.Contains(buf.String(), "client_key") {
-		t.Fatalf("output = %q, want no client_key line when there is none", buf.String())
+	out := buf.String()
+	if !strings.Contains(out, "bridge_ip  = 192.168.1.10") || !strings.Contains(out, "test/bridge.json") {
+		t.Fatalf("output = %q, want the address and config path", out)
 	}
 }
 
@@ -102,7 +96,7 @@ func TestSetupWithIPSkipsDiscoveryAndSavesKeys(t *testing.T) {
 	var saved config.Bridge
 	orig := saveBridge
 	t.Cleanup(func() { saveBridge = orig })
-	saveBridge = func(b config.Bridge) error { saved = b; return nil }
+	saveBridge = func(_ string, b config.Bridge) error { saved = b; return nil }
 
 	out, err := execute(t, "setup", "--ip", srv, "--json")
 	if err != nil {
@@ -111,7 +105,7 @@ func TestSetupWithIPSkipsDiscoveryAndSavesKeys(t *testing.T) {
 	if saved.IP != srv || saved.AppKey != "new-app-key" {
 		t.Fatalf("saved = %+v, want the given IP and the new app key", saved)
 	}
-	if !strings.Contains(out, `"app_key":"new-app-key"`) {
+	if !strings.Contains(out, `"config_path":`) || strings.Contains(out, "new-app-key") {
 		t.Fatalf("output = %q, want the JSON result", out)
 	}
 }

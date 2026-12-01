@@ -14,9 +14,13 @@ import (
 
 type setupResult struct {
 	BridgeIP   string `json:"bridge_ip"`
-	AppKey     string `json:"app_key"`
-	ClientKey  string `json:"client_key,omitempty"`
-	ConfigPath string `json:"config_path,omitempty"`
+	ConfigPath string `json:"config_path"`
+}
+
+type bridgeSelectionError struct{ bridges []hue.DiscoveredBridge }
+
+func (e *bridgeSelectionError) Error() string {
+	return fmt.Sprintf("found %d bridges; choose an address with --ip", len(e.bridges))
 }
 
 var setupCmd = &cobra.Command{
@@ -25,16 +29,23 @@ var setupCmd = &cobra.Command{
 	Long: "Find a bridge and register huego with it. Without --ip the bridge is looked up\n" +
 		"through discovery.meethue.com; control stays local afterwards. Press the bridge's\n" +
 		"link button when asked: setup waits up to 60 seconds for it.\n\n" +
-		"Progress goes to stderr and the result to stdout, so --json output can be captured.",
+		"Progress goes to stderr and the saved bridge address and path to stdout. With\n" +
+		"--json, discovery with multiple bridges reports their addresses and exits. Rerun\n" +
+		"with --ip to select one without prompting for input.",
 	Example: "  huego setup\n  huego setup --ip 192.168.1.20 --json",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
-		progress := cmd.ErrOrStderr()
+		path, err := config.BridgePath()
+		if err != nil {
+			return err
+		}
 
 		ip, _ := cmd.Flags().GetString("ip")
 		if ip == "" {
-			_, _ = fmt.Fprintln(progress, "Searching for bridges via discovery.meethue.com...")
+			if err := writeProgress(cmd, "discovery", "Searching for bridges via discovery.meethue.com...", 0); err != nil {
+				return err
+			}
 			bridges, err := hue.DiscoverBridges(ctx)
 			if err != nil {
 				return err
@@ -46,46 +57,52 @@ var setupCmd = &cobra.Command{
 			ip = bridge.InternalIPAddress
 		}
 
-		_, _ = fmt.Fprintf(progress, "Using bridge at %s.\nPress the link button on the bridge now (waiting up to 60 seconds)...\n", ip)
+		if err := writeProgress(cmd, "link_button", fmt.Sprintf("Using bridge at %s. Press the link button on the bridge now (waiting up to 60 seconds)...", ip), 0); err != nil {
+			return err
+		}
 		app, err := hue.RegisterAppKey(ctx, ip)
 		if err != nil {
 			return err
 		}
 
 		saved := config.Bridge{IP: ip, AppKey: app.AppKey, ClientKey: app.ClientKey}
-		if err := saveBridge(saved); err != nil {
+		if err := saveBridge(path, saved); err != nil {
 			return err
 		}
-		result := setupResult{BridgeIP: saved.IP, AppKey: saved.AppKey, ClientKey: saved.ClientKey}
-		if path, err := config.BridgePath(); err == nil {
-			result.ConfigPath = path
-		}
+		result := setupResult{BridgeIP: saved.IP, ConfigPath: path}
 		if written, err := writeJSON(cmd, result); written || err != nil {
 			return err
 		}
-		printSetupResult(cmd.OutOrStdout(), result)
-		return nil
+		return printSetupResult(cmd.OutOrStdout(), result)
 	},
 }
 
 // saveBridge is a var so tests can substitute a fake bridge store.
-var saveBridge = config.SaveBridge
+var saveBridge = config.SaveBridgeAt
 
 func selectBridge(cmd *cobra.Command, bridges []hue.DiscoveredBridge) (hue.DiscoveredBridge, error) {
 	if len(bridges) == 1 {
 		return bridges[0], nil
 	}
+	if jsonEnabled(cmd) {
+		return hue.DiscoveredBridge{}, &bridgeSelectionError{bridges: bridges}
+	}
 
 	out := cmd.ErrOrStderr()
-	_, _ = fmt.Fprintf(out, "Found %d bridges:\n\n", len(bridges))
-	for i, b := range bridges {
-		_, _ = fmt.Fprintf(out, "  [%d] %s  (%s)\n", i+1, b.InternalIPAddress, b.ID)
+	if _, err := fmt.Fprintf(out, "Found %d bridges:\n\n", len(bridges)); err != nil {
+		return hue.DiscoveredBridge{}, err
 	}
-	_, _ = fmt.Fprintln(out)
+	for i, b := range bridges {
+		if _, err := fmt.Fprintf(out, "  [%d] %s  (%s)\n", i+1, b.InternalIPAddress, b.ID); err != nil {
+			return hue.DiscoveredBridge{}, err
+		}
+	}
 
 	reader := bufio.NewReader(cmd.InOrStdin())
 	for {
-		_, _ = fmt.Fprintf(out, "Select a bridge (1-%d): ", len(bridges))
+		if _, err := fmt.Fprintf(out, "\nSelect a bridge (1-%d): ", len(bridges)); err != nil {
+			return hue.DiscoveredBridge{}, err
+		}
 		line, readErr := reader.ReadString('\n')
 		choice, err := strconv.Atoi(strings.TrimSpace(line))
 		if err == nil && choice >= 1 && choice <= len(bridges) {
@@ -94,23 +111,15 @@ func selectBridge(cmd *cobra.Command, bridges []hue.DiscoveredBridge) (hue.Disco
 		if readErr != nil {
 			return hue.DiscoveredBridge{}, usagef("found %d bridges and no choice on stdin; pass one with --ip", len(bridges))
 		}
-		_, _ = fmt.Fprintln(out, "Invalid choice, try again.")
+		if _, err := fmt.Fprintln(out, "Invalid choice, try again."); err != nil {
+			return hue.DiscoveredBridge{}, err
+		}
 	}
 }
 
-func printSetupResult(out io.Writer, result setupResult) {
-	_, _ = fmt.Fprintln(out, "Setup complete.")
-	_, _ = fmt.Fprintln(out)
-	_, _ = fmt.Fprintf(out, "  bridge_ip  = %s\n", result.BridgeIP)
-	_, _ = fmt.Fprintf(out, "  app_key    = %s\n", result.AppKey)
-	if result.ClientKey != "" {
-		_, _ = fmt.Fprintf(out, "  client_key = %s\n", result.ClientKey)
-	}
-	if result.ConfigPath != "" {
-		_, _ = fmt.Fprintf(out, "\nSaved to %s.\n", result.ConfigPath)
-	}
-	_, _ = fmt.Fprintln(out, "These keys control your bridge - keep them out of version control.")
-	_, _ = fmt.Fprintln(out, "HUEGO_BRIDGE_IP, HUEGO_APP_KEY, and HUEGO_CLIENT_KEY override the saved values.")
+func printSetupResult(out io.Writer, result setupResult) error {
+	_, err := fmt.Fprintf(out, "Setup complete.\n\n  bridge_ip  = %s\n\nSaved to %s.\n", result.BridgeIP, result.ConfigPath)
+	return err
 }
 
 func init() {
