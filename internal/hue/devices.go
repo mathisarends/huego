@@ -3,8 +3,10 @@ package hue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 )
 
@@ -121,9 +123,12 @@ func (s Sensor) Reading() (Reading, bool) {
 		r := s.Light.LightLevelReport
 		return Reading{Value: Lux(r.LightLevel), Unit: "lux", Changed: r.Changed}, true
 	case s.ContactReport != nil:
-		state := "open"
-		if s.ContactReport.State == "contact" {
+		state := "unknown"
+		switch s.ContactReport.State {
+		case "contact":
 			state = "closed"
+		case "no_contact":
+			state = "open"
 		}
 		return Reading{Value: state, Changed: s.ContactReport.Changed}, true
 	case s.Button != nil && s.Button.ButtonReport != nil:
@@ -257,29 +262,81 @@ func (d *Devices) FindSensor(ctx context.Context, id string) (DeviceInfo, Sensor
 func (d *Devices) SetSensorEnabled(ctx context.Context, sensor Sensor, enabled bool) (APIResponse[ResourceIdentifier], error) {
 	var resp APIResponse[ResourceIdentifier]
 	if sensor.Enabled == nil {
-		return resp, fmt.Errorf("sensor %q has no enabled setting", sensor.ID)
+		return resp, &UnsupportedSettingError{TargetID: sensor.ID, Message: fmt.Sprintf("sensor %q has no enabled setting", sensor.ID)}
 	}
 	err := d.client.put(ctx, string(sensor.Type)+"/"+sensor.ID, map[string]bool{"enabled": enabled}, &resp)
 	return resp, err
 }
 
+type SensorWriteError struct {
+	DeviceID  string   `json:"device_id"`
+	Confirmed []string `json:"confirmed"`
+	Rejected  []string `json:"rejected"`
+	Unknown   []string `json:"unknown"`
+	Pending   []string `json:"pending"`
+	cause     error
+}
+
+func (e *SensorWriteError) Error() string {
+	return fmt.Sprintf("device %q sensor update: %v (confirmed: %v, rejected: %v, unknown: %v, pending: %v)",
+		e.DeviceID, e.cause, e.Confirmed, e.Rejected, e.Unknown, e.Pending)
+}
+
+func (e *SensorWriteError) Unwrap() error { return e.cause }
+
 // SetSensorsEnabled turns all of a device's sensors on or off, as the Hue
 // app's sensor switch does.
 func (d *Devices) SetSensorsEnabled(ctx context.Context, device DeviceInfo, enabled bool) (APIResponse[ResourceIdentifier], error) {
 	var combined APIResponse[ResourceIdentifier]
+	var switchable []Sensor
 	for _, sensor := range device.Sensors {
-		if sensor.Enabled == nil {
-			continue
+		if sensor.Enabled != nil {
+			switchable = append(switchable, sensor)
+		}
+	}
+	if len(switchable) == 0 {
+		return combined, &UnsupportedSettingError{TargetID: device.ID, Message: fmt.Sprintf("device %q has no sensors that can be switched", device.GetName())}
+	}
+	progress := &SensorWriteError{DeviceID: device.ID, Confirmed: []string{}, Rejected: []string{}, Unknown: []string{}, Pending: []string{}}
+	for i, sensor := range switchable {
+		if err := ctx.Err(); err != nil {
+			progress.cause = err
+			for _, pending := range switchable[i:] {
+				progress.Pending = append(progress.Pending, pending.ID)
+			}
+			return combined, progress
 		}
 		resp, err := d.SetSensorEnabled(ctx, sensor, enabled)
 		if err != nil {
-			return combined, err
+			progress.cause = err
+			var apiErr *APIError
+			if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 && apiErr.StatusCode != http.StatusRequestTimeout {
+				progress.Rejected = append(progress.Rejected, sensor.ID)
+			} else {
+				progress.Unknown = append(progress.Unknown, sensor.ID)
+			}
+			for _, pending := range switchable[i+1:] {
+				progress.Pending = append(progress.Pending, pending.ID)
+			}
+			return combined, progress
+		}
+		if slices.ContainsFunc(resp.Data, func(ref ResourceIdentifier) bool { return ref.RID == sensor.ID }) {
+			progress.Confirmed = append(progress.Confirmed, sensor.ID)
+		} else if len(resp.Errors) > 0 {
+			progress.Rejected = append(progress.Rejected, sensor.ID)
+		} else {
+			progress.Unknown = append(progress.Unknown, sensor.ID)
 		}
 		combined.Errors = append(combined.Errors, resp.Errors...)
 		combined.Data = append(combined.Data, resp.Data...)
 	}
-	if combined.Data == nil && combined.Errors == nil {
-		return combined, newResourceNotFoundError("device %q has no sensors that can be switched", device.GetName())
+	if len(combined.Errors) > 0 {
+		progress.cause = &ResponseErrorList{Operation: "update sensors", Errors: combined.Errors}
+		return combined, progress
+	}
+	if len(progress.Unknown) > 0 {
+		progress.cause = fmt.Errorf("bridge did not acknowledge every sensor")
+		return combined, progress
 	}
 	return combined, nil
 }

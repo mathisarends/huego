@@ -38,7 +38,15 @@ func addControlCommands(parent *cobra.Command, target func(*hue.Client) controlT
 	update := &cobra.Command{
 		Use:   "update" + suffix,
 		Short: "Apply light settings together",
-		Args:  cobra.ExactArgs(count),
+		Long: "Apply light settings together. Positive brightness, color, temperature, or a\n" +
+			"positive brightness delta turn on the target unless power is explicit. Zero\n" +
+			"brightness turns it off. Choose one power flag and one of color, temperature,\n" +
+			"and effect where supported. RGB sets chromaticity and --brightness sets dimming.\n" +
+			"The bridge checks live settings. Selecting an effect first reads the light's\n" +
+			"advertised effect format.\n\n" +
+			"Before retrying an unconfirmed toggle or brightness delta, read the current\n" +
+			"state. Repeating either operation applies it again.",
+		Args: cobra.ExactArgs(count),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			patch, err := options.patch(cmd)
 			if err != nil {
@@ -55,7 +63,7 @@ func addControlCommands(parent *cobra.Command, target func(*hue.Client) controlT
 					return err
 				}
 				if err := light.ApplyEffect(&patch, patch.Effects.Effect); err != nil {
-					return asUsage(err)
+					return err
 				}
 			}
 			if options.toggle {
@@ -69,15 +77,28 @@ func addControlCommands(parent *cobra.Command, target func(*hue.Client) controlT
 			if err != nil {
 				return err
 			}
+			if parent != lightCmd {
+				kind := parent.Name()
+				if parent == homeCmd {
+					kind = string(hue.ResourceTypeBridgeHome)
+				}
+				return writeMutationResponse(cmd, "Updated", name, resp, serviceRef{ID: id, Type: kind})
+			}
 			return writeResponse(cmd, name, resp)
 		},
 	}
+	exampleTarget := parent.Name() + " update"
+	if targeted {
+		exampleTarget += " <target>"
+	}
+	update.Example = "  huego " + exampleTarget + " --on=false --brightness 40\n  huego " + exampleTarget + " --brightness-delta -10"
 	flags := update.Flags()
 	flags.BoolVar(&options.on, "on", false, "turn on")
 	flags.BoolVar(&options.off, "off", false, "turn off")
 	flags.BoolVar(&options.toggle, "toggle", false, "invert the current power state")
 	flags.Float64Var(&options.delta, "brightness-delta", 0, "relative brightness change in percentage points (-100 to 100)")
 	names := hue.ColorNames()
+	names = slices.DeleteFunc(names, func(name string) bool { return name == "black" })
 	slices.Sort(names)
 	flags.StringVar(&options.color, "color", "", "hex RGB or color name ("+strings.Join(names, ", ")+")")
 	flags.StringVar(&options.temperature, "temperature", "", "white color temperature in kelvin (2000-6536)")
@@ -121,7 +142,8 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 	if err != nil {
 		return patch, err
 	}
-	if o.on && o.off || o.toggle && (o.on || o.off) {
+	explicitOn := flags.Changed("on")
+	if explicitOn && o.off || o.toggle && (explicitOn || o.off) {
 		return patch, usagef("choose one of --on, --off and --toggle")
 	}
 	if flags.Changed("effect") && (flags.Changed("color") || flags.Changed("temperature")) {
@@ -129,11 +151,10 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 	}
 	change := hue.StateChange{Brightness: brightness, Transition: transition}
 	if flags.Changed("color") {
-		rgb, err := hue.ParseColor(o.color)
+		xy, err := hue.ParseColorXY(o.color)
 		if err != nil {
 			return patch, asUsage(err)
 		}
-		xy := hue.RGBToXY(rgb)
 		change.Color = &xy
 	}
 	if flags.Changed("temperature") {
@@ -146,9 +167,15 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 	if o.toggle && brightness != nil && *brightness == 0 {
 		return patch, usagef("zero brightness turns off the light")
 	}
-	if o.on || o.off || o.delta > 0 {
+	if explicitOn {
+		change.On = &o.on
+	} else if o.off || o.delta > 0 {
 		on := !o.off
 		change.On = &on
+	}
+	effect := hue.NormalizeEffect(o.effect)
+	if flags.Changed("effect") && effect == "" {
+		return patch, usagef("--effect requires a name or none")
 	}
 	patch, err = change.LightingUpdate()
 	if err != nil {
@@ -168,10 +195,6 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 		patch.DimmingDelta = &hue.DimmingDelta{Action: direction, BrightnessDelta: math.Abs(o.delta)}
 	}
 	if flags.Changed("effect") {
-		effect := hue.NormalizeEffect(o.effect)
-		if effect == "" {
-			return patch, usagef("--effect requires a name or none")
-		}
 		patch.Effects = &hue.EffectsState{Effect: effect}
 	}
 	if patch.On == nil && patch.DimmingDelta == nil && patch.Effects == nil && !o.toggle {

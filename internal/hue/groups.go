@@ -2,6 +2,7 @@ package hue
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -70,10 +71,19 @@ func (n *groupNamespace) ListWithState(ctx context.Context) ([]Group, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := n.fillState(ctx, groups); err != nil {
+		return nil, err
+	}
+	return groups, nil
+}
 
+func (n *groupNamespace) fillState(ctx context.Context, groups []Group) error {
+	if len(groups) == 0 {
+		return nil
+	}
 	var states APIResponse[GroupedLight]
 	if err := n.client.get(ctx, "grouped_light", &states); err != nil {
-		return nil, err
+		return err
 	}
 	stateByID := make(map[string]*GroupedLight, len(states.Data))
 	for i := range states.Data {
@@ -82,32 +92,34 @@ func (n *groupNamespace) ListWithState(ctx context.Context) ([]Group, error) {
 
 	lights, err := n.client.Lights.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	for i := range groups {
 		groups[i].State = stateByID[groups[i].groupedLightID()]
 		for _, light := range lights {
-			if groups[i].Type == ResourceTypeBridgeHome || groups[i].Contains(light) {
+			if n.resourceType == string(ResourceTypeBridgeHome) || groups[i].Contains(light) {
 				groups[i].Lights = append(groups[i].Lights, light)
 			}
 		}
 	}
-	return groups, nil
+	return nil
 }
 
-// GetWithState returns one group by ID with state and member lights.
-func (n *groupNamespace) GetWithState(ctx context.Context, id string) (Group, error) {
-	groups, err := n.ListWithState(ctx)
+func (n *groupNamespace) GetWithState(ctx context.Context, target string) (Group, error) {
+	var group Group
+	var err error
+	if isUUID(target) {
+		group, err = n.GetOne(ctx, target)
+	} else {
+		group, err = n.FindByName(ctx, target)
+	}
 	if err != nil {
 		return Group{}, err
 	}
-	for _, g := range groups {
-		if g.ID == id {
-			return g, nil
-		}
-	}
-	return Group{}, newResourceNotFoundError("no %s with ID %s", n.resourceType, id)
+	groups := []Group{group}
+	err = n.fillState(ctx, groups)
+	return groups[0], err
 }
 
 func (n *groupNamespace) groupedLightID(ctx context.Context, id string) (string, error) {
@@ -159,7 +171,10 @@ func (n *groupNamespace) IsOn(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return groupedLight.On != nil && groupedLight.On.On, nil
+	if groupedLight.On == nil {
+		return false, fmt.Errorf("%s %s has unknown power state: %w", n.resourceType, id, ErrUnknownState)
+	}
+	return groupedLight.On.On, nil
 }
 
 type Rooms struct{ groupNamespace }
@@ -196,4 +211,16 @@ func (h *Home) ID(ctx context.Context) (string, error) {
 // ResolveTarget ignores its argument because there is only one home.
 func (h *Home) ResolveTarget(ctx context.Context, _ string) (string, error) {
 	return h.ID(ctx)
+}
+
+func (h *Home) GetState(ctx context.Context) (Group, error) {
+	homes, err := h.List(ctx)
+	if err != nil {
+		return Group{}, err
+	}
+	if len(homes) == 0 {
+		return Group{}, newResourceNotFoundError("bridge reports no bridge_home resource")
+	}
+	err = h.fillState(ctx, homes[:1])
+	return homes[0], err
 }

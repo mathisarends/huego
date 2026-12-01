@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-var ErrInvalidResponse = errors.New("bridge returned invalid JSON")
+var (
+	ErrInvalidResponse = errors.New("bridge returned invalid JSON")
+	ErrUnknownState    = errors.New("bridge did not report the power state")
+)
 
 type TransportError struct {
 	Host string
@@ -32,6 +35,13 @@ func (e *ResponseErrorList) Error() string {
 	}
 	return fmt.Sprintf("bridge could not %s: %s", e.Operation, strings.Join(descriptions, "; "))
 }
+
+type UnsupportedSettingError struct {
+	TargetID string
+	Message  string
+}
+
+func (e *UnsupportedSettingError) Error() string { return e.Message }
 
 type ResourceNotFoundError struct {
 	Message string

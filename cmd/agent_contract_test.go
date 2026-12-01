@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -90,7 +91,7 @@ func TestNonDataCommandsAndFormatConflict(t *testing.T) {
 			t.Fatalf("%v: stdout=%q stderr=%q exit=%d", args, out, stderr, exit)
 		}
 	}
-	for _, args := range [][]string{{"light", "--json"}, {"light", "list", "--json", "--names"}} {
+	for _, args := range [][]string{{"light", "--json"}, {"sensor", "list", "--json", "--names"}} {
 		out, stderr, exit := runCLIProcess(t, dir, args...)
 		if out != "" || exit != exitUsage || !strings.Contains(stderr, `"code":"usage"`) {
 			t.Fatalf("%v: stdout=%q stderr=%q exit=%d", args, out, stderr, exit)
@@ -207,6 +208,109 @@ func TestAPITextPreservesNonJSONBody(t *testing.T) {
 	out, err := execute(t, "api", "get", "light")
 	if err != nil || out != "bridge diagnostics\n" {
 		t.Fatalf("stdout=%q err=%v", out, err)
+	}
+}
+
+func TestSensorWritesReportRejectionAndMissingAcknowledgments(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		response string
+		code     string
+		pending  []string
+		rejected []string
+		unknown  []string
+	}{
+		{"http rejection", http.StatusBadRequest, `{"errors":[{"description":"sensor rejected"}]}`, "bridge_error", []string{"s3"}, []string{"s2"}, nil},
+		{"clip rejection", http.StatusOK, `{"errors":[{"description":"sensor rejected"}]}`, "bridge_error", nil, []string{"s2"}, nil},
+		{"missing receipt", http.StatusOK, `{"data":[]}`, "error", nil, nil, []string{"s2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withClient(t, newFakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, `{"data":[
+						{"id":"d","type":"device","metadata":{"name":"Hallway"}},
+						{"id":"s1","type":"motion","enabled":true,"owner":{"rid":"d","rtype":"device"}},
+						{"id":"s2","type":"motion","enabled":true,"owner":{"rid":"d","rtype":"device"}},
+						{"id":"s3","type":"motion","enabled":true,"owner":{"rid":"d","rtype":"device"}}]}`)
+					return
+				}
+				id := filepath.Base(r.URL.Path)
+				if id == "s2" {
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.response)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"data":[{"rid":%q,"rtype":"motion"}]}`, id)
+			}))
+			out, err := execute(t, "device", "update", "Hallway", "--sensors-enabled", "false", "--json")
+			if err == nil {
+				t.Fatalf("stdout=%q, expected error", out)
+			}
+			report, _ := classifyError(err)
+			progress := report.SensorProgress
+			if progress == nil || report.Code != tc.code || !slices.Contains(progress.Confirmed, "s1") ||
+				!slices.Equal(progress.Pending, tc.pending) || !slices.Equal(progress.Rejected, tc.rejected) || !slices.Equal(progress.Unknown, tc.unknown) {
+				t.Fatalf("report=%+v progress=%+v stdout=%q", report, progress, out)
+			}
+		})
+	}
+}
+
+func TestUnsupportedSensorSettingIncludesKnownTargetID(t *testing.T) {
+	newDeviceBridge(t, nil)
+	_, err := execute(t, "device", "update", bridgeDeviceID, "--sensors-enabled", "false", "--json")
+	if err == nil {
+		t.Fatal("expected unsupported setting")
+	}
+	report, exit := classifyError(err)
+	if report.Code != "unsupported_setting" || report.TargetID != bridgeDeviceID || exit != exitError {
+		t.Fatalf("report=%+v exit=%d", report, exit)
+	}
+}
+
+func TestInterruptedSensorWriteRetainsProgress(t *testing.T) {
+	var writes []string
+	withClient(t, newFakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"data":[
+				{"id":"device-1","type":"device","metadata":{"name":"Hallway"}},
+				{"id":"s1","type":"motion","enabled":true,"owner":{"rid":"device-1","rtype":"device"}},
+				{"id":"s2","type":"motion","enabled":true,"owner":{"rid":"device-1","rtype":"device"}},
+				{"id":"s3","type":"motion","enabled":true,"owner":{"rid":"device-1","rtype":"device"}}
+			]}`)
+			return
+		}
+		id := filepath.Base(r.URL.Path)
+		writes = append(writes, id)
+		if id == "s2" {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"data":[{"rid":%q,"rtype":"motion"}]}`, id)
+	}))
+	out, err := execute(t, "device", "update", "Hallway", "--sensors-enabled", "false", "--json")
+	if err == nil {
+		t.Fatalf("stdout=%q, expected error", out)
+	}
+	report, exit := classifyError(err)
+	p := report.SensorProgress
+	if exit != exitUnreachable || report.Code != "unreachable" || report.TargetID != "device-1" || p == nil ||
+		!slices.Equal(p.Confirmed, []string{"s1"}) || !slices.Equal(p.Unknown, []string{"s2"}) || !slices.Equal(p.Pending, []string{"s3"}) ||
+		!slices.Equal(writes, []string{"s1", "s2"}) || !strings.Contains(out, `"rid":"s1"`) {
+		t.Fatalf("stdout=%q report=%+v progress=%+v requests=%v", out, report, p, writes)
+	}
+	var diagnostics bytes.Buffer
+	reportError(&diagnostics, err, true)
+	var wire map[string]any
+	if json.Unmarshal(diagnostics.Bytes(), &wire) != nil || !reflect.DeepEqual(
+		wire["sensor_progress"].(map[string]any)["pending"], []any{"s3"}) {
+		t.Fatalf("stderr=%q", diagnostics.String())
 	}
 }
 

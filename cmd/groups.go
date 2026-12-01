@@ -10,6 +10,7 @@ import (
 
 type groupTarget interface {
 	controlTarget
+	List(ctx context.Context) ([]hue.Group, error)
 	ListWithState(ctx context.Context) ([]hue.Group, error)
 	GetWithState(ctx context.Context, id string) (hue.Group, error)
 }
@@ -33,6 +34,13 @@ func newGroupCommand(kind, plural string, target func(*hue.Client) groupTarget) 
 			if err != nil {
 				return err
 			}
+			if namesEnabled(cmd) {
+				groups, err := target(client).List(cmd.Context())
+				if err != nil {
+					return err
+				}
+				return writeNames(cmd.OutOrStdout(), hue.PickerTargets(groups))
+			}
 			groups, err := target(client).ListWithState(cmd.Context())
 			if err != nil {
 				return err
@@ -51,11 +59,7 @@ func newGroupCommand(kind, plural string, target func(*hue.Client) groupTarget) 
 			if err != nil {
 				return err
 			}
-			id, err := target(client).ResolveTarget(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			group, err := target(client).GetWithState(cmd.Context(), id)
+			group, err := target(client).GetWithState(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}

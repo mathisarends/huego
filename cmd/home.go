@@ -21,11 +21,7 @@ var homeGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		id, err := client.Home.ID(cmd.Context())
-		if err != nil {
-			return err
-		}
-		home, err := client.Home.GetWithState(cmd.Context(), id)
+		home, err := client.Home.GetState(cmd.Context())
 		if err != nil {
 			return err
 		}

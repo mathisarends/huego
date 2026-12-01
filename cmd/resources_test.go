@@ -16,7 +16,7 @@ func TestNewGroupViewCountsLightsOn(t *testing.T) {
 			{ID: "l2"},
 		},
 	})
-	if !view.On || *view.Brightness != 40 || view.lightsOn() != 1 || len(view.Lights) != 2 {
+	if view.On == nil || !*view.On || *view.Brightness != 40 || view.lightsOn() != 1 || len(view.Lights) != 2 {
 		t.Fatalf("newGroupView() = %+v, want on at 40%% with 1/2 lights on", view)
 	}
 }

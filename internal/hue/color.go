@@ -56,6 +56,17 @@ func ParseColor(color string) (RGB, error) {
 	return rgb, nil
 }
 
+func ParseColorXY(color string) (ColorXY, error) {
+	rgb, err := ParseColor(color)
+	if err != nil {
+		return ColorXY{}, err
+	}
+	if rgb == (RGB{}) {
+		return ColorXY{}, fmt.Errorf("black has no Hue chromaticity; use --off or zero brightness")
+	}
+	return RGBToXY(rgb), nil
+}
+
 func HexToRGB(hexColor string) (RGB, error) {
 	value := strings.TrimPrefix(strings.TrimSpace(hexColor), "#")
 	if len(value) == 3 {
