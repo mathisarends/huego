@@ -58,7 +58,7 @@ directory and replaces `bridge.json` after the new contents are written.
 | `device` | `list`, `get`, `update <device> --sensors-enabled BOOL` — product, model, firmware, connectivity, battery, services |
 | `sensor` | `list [--type …]`, `get <sensor-id>`, `update <sensor-id> --enabled BOOL` |
 | `bridge` | `get` — bridge ID, address, model, firmware, time zone |
-| `events` | stream live changes, `--type` to filter |
+| `events` | stream live changes, with `--type`, `--timeout`, and `--limit` |
 | `api` | raw CLIP v2 request for anything without a dedicated command |
 | `setup` | find a bridge and register huego with it |
 | `completion` | shell completion script for bash, zsh, fish, or PowerShell |
@@ -191,8 +191,17 @@ compare any match with the intended scene before retrying.
   `ambiguous` diagnostic for a resource includes `candidates` with unique
   IDs. Scene consumers that previously used the qualified labels in
   `candidates` can display `matches[].display` and pass a candidate ID back.
-- `setup --json` writes newline-delimited diagnostics to stderr. Progress
-  records have `event` and `message`. A terminal error has `code`.
+- `setup --json` and `events --json` write newline-delimited diagnostics to
+  stderr. Progress records have `event` and `message`. A reconnect record
+  also has `retry_after_ms`. Parse the terminal error by its `code`.
+- `events --json` writes one changed resource per line with `id` for the
+  resource and `event_id` for the bridge event. Several resources can share
+  an event ID. Names reflect the inventory at each connection and can be
+  absent when lookup fails or a resource is new. Events can be lost during
+  a disconnect. `--limit` counts matching records. With `--timeout`, a
+  connected stream that yields no matching records may exit 0 with empty
+  stdout. Failure to establish a stream before the timeout returns an
+  error. A permanent endpoint error ends the stream.
 - `api --json` prints the compact response when the body is valid JSON.
   Non-2xx responses use the HTTP error mapping. A 2xx response with CLIP
   `errors` exits 1 with `bridge_error`, and a 2xx response with an invalid

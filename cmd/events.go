@@ -1,12 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mathisarends/huego/internal/hue"
@@ -16,65 +18,119 @@ import (
 // eventLine is one changed resource, flattened from the bridge's batched
 // events so each output line stands on its own.
 type eventLine struct {
-	Time  time.Time        `json:"time"`
-	Event string           `json:"event"`
-	Type  hue.ResourceType `json:"type"`
-	ID    string           `json:"id"`
-	Name  string           `json:"name,omitempty"`
-	Data  json.RawMessage  `json:"data"`
+	Time    time.Time        `json:"time"`
+	Event   string           `json:"event"`
+	EventID string           `json:"event_id,omitempty"`
+	Type    hue.ResourceType `json:"type"`
+	ID      string           `json:"id"`
+	Name    string           `json:"name,omitempty"`
+	Data    json.RawMessage  `json:"data"`
 }
+
+var eventResourceType = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 var eventsCmd = &cobra.Command{
 	Use:   "events",
 	Short: "Stream live changes from the bridge until interrupted",
-	Long: "Stream live changes from the bridge's event stream until interrupted, reconnecting\n" +
-		"automatically. Each line is one changed resource; with --json each line is a JSON\n" +
-		"object (newline-delimited JSON) with time, event, type, id, name, and data.",
-	Example: "  huego events\n  huego events --type light,grouped_light --json",
+	Long: "Stream live changes and reconnect after temporary failures. --type matches\n" +
+		"resource types exactly, including types introduced by newer bridges.\n" +
+		"Use --timeout to bound the wait and --limit to stop after matching records.\n" +
+		"JSON is newline-delimited on stdout and diagnostics are NDJSON on stderr.\n" +
+		"Names are a snapshot per connection. Changes while disconnected may be lost.",
+	Example: "  huego events\n  huego events --type light,grouped_light --timeout 15s --limit 3 --json",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		types, _ := cmd.Flags().GetStringSlice("type")
+		for _, kind := range types {
+			if !eventResourceType.MatchString(kind) {
+				return usagef("invalid event resource type %q", kind)
+			}
+		}
+		timeout, _ := cmd.Flags().GetDuration("timeout")
+		limit, _ := cmd.Flags().GetInt("limit")
+		if timeout < 0 || limit < 0 {
+			return usagef("--timeout and --limit must be nonnegative")
+		}
 		client, err := newClient()
 		if err != nil {
 			return err
 		}
-		names, err := client.Names(cmd.Context())
-		if err != nil {
-			return err
-		}
-
-		var mu sync.Mutex
-		return client.WatchEvents(cmd.Context(), hue.EventWatch{
-			Event: func(event hue.Event) {
-				mu.Lock()
-				defer mu.Unlock()
+		ctx, cancel := eventContext(cmd.Context(), timeout)
+		defer cancel()
+		var (
+			names     map[string]string
+			count     int
+			connected bool
+			lastError error
+		)
+		err = client.WatchEvents(ctx, hue.EventWatch{
+			Connected: func() error {
+				connected = true
+				var err error
+				names, err = client.Names(ctx)
+				if err != nil && ctx.Err() == nil {
+					return writeProgress(cmd, "names_unavailable", err.Error(), 0)
+				}
+				return nil
+			},
+			Event: func(event hue.Event) error {
+				if ctx.Err() != nil {
+					return nil
+				}
 				for _, resource := range event.Resources() {
 					if len(types) > 0 && !slices.Contains(types, string(resource.Type)) {
 						continue
 					}
-					writeEventLine(cmd, eventLine{
-						Time: event.CreationTime, Event: event.Type, Type: resource.Type,
+					if err := writeEventLine(cmd, eventLine{
+						Time: event.CreationTime, Event: event.Type, EventID: event.ID, Type: resource.Type,
 						ID: resource.ID, Name: names[resource.ID], Data: resource.Raw,
-					})
+					}); err != nil {
+						return err
+					}
+					count++
+					if limit > 0 && count == limit {
+						cancel()
+						break
+					}
 				}
+				return nil
 			},
-			Disconnected: func(err error, retryIn time.Duration) {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "event stream disconnected (%v); reconnecting in %s\n", err, retryIn)
+			Disconnected: func(err error, retryIn time.Duration) error {
+				connected, lastError = false, err
+				return writeProgress(cmd, "reconnecting", fmt.Sprintf("event stream disconnected (%v); reconnecting in %s", err, retryIn), retryIn)
 			},
 		})
+		if err != nil {
+			return err
+		}
+		if timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && !connected && count == 0 {
+			if lastError != nil {
+				return lastError
+			}
+			return ctx.Err()
+		}
+		return nil
 	},
 }
 
-func writeEventLine(cmd *cobra.Command, line eventLine) {
-	if written, _ := writeJSON(cmd, line); written {
-		return
+func eventContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout > 0 {
+		return context.WithTimeout(parent, timeout)
+	}
+	return context.WithCancel(parent)
+}
+
+func writeEventLine(cmd *cobra.Command, line eventLine) error {
+	if written, err := writeJSON(cmd, line); written || err != nil {
+		return err
 	}
 	label := line.Name
 	if label == "" {
 		label = line.ID
 	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s  %s  %s\n",
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s  %s  %s\n",
 		line.Time.Local().Format(time.TimeOnly), line.Event, line.Type, label, summarizeChange(line.Data))
+	return err
 }
 
 // summarizeChange renders the changed properties of an event resource,
@@ -165,5 +221,7 @@ func sensorReadingText(key string, reading hue.Reading) string {
 
 func init() {
 	eventsCmd.Flags().StringSlice("type", nil, "only show these resource types, e.g. light,grouped_light,scene")
+	eventsCmd.Flags().Duration("timeout", 0, "stop after this duration, including connection retries (0 waits indefinitely)")
+	eventsCmd.Flags().Int("limit", 0, "stop after this many matching resource records (0 is unlimited)")
 	rootCmd.AddCommand(eventsCmd)
 }
