@@ -27,15 +27,24 @@ huego setup                      # find the bridge via discovery.meethue.com
 huego setup --ip 192.168.1.20    # or skip discovery
 ```
 
-Press the link button on the bridge when asked; setup waits up to 60 seconds
-for it, then saves the bridge address and application key to
-`~/.config/huego/bridge.json` (`%AppData%\huego` on Windows). Progress goes to
-stderr and the result to stdout, so `huego setup --ip … --json` can be
-scripted.
+Press the link button when asked. Setup waits up to 60 seconds, then saves
+the address and bridge keys to `~/.config/huego/bridge.json`
+(`%AppData%\huego\bridge.json` on Windows). Stdout reports `bridge_ip` and
+`config_path`. If you previously consumed `app_key` or `client_key` from setup
+JSON, use the saved configuration through the CLI or read the file at
+`config_path` through your credential handling. If discovery returns multiple
+bridges, `setup --json` exits with `ambiguous` and includes a `bridges` array
+on stderr. Pass the selected `internalipaddress` to `setup --ip`.
 
-`HUEGO_BRIDGE_IP`, `HUEGO_APP_KEY`, and `HUEGO_CLIENT_KEY` — as environment
-variables or in a `.env` file in the working directory (see `.env.example`) —
-override the saved values. `HUEGO_CONFIG_DIR` moves the config directory.
+The CLI recognizes `HUEGO_BRIDGE_IP`, `HUEGO_APP_KEY`, `HUEGO_CLIENT_KEY`,
+and `HUEGO_CONFIG_DIR` in the environment or in `.env` in the working
+directory. Process environment values take precedence over `.env`. A bridge
+address and app key from these settings are sufficient to skip the saved
+file. Otherwise, supplied settings override individual values in the file.
+Setup and subsequent commands use the same configuration directory.
+Relative config paths are relative to the working directory. Reads leave
+the config directory untouched. Setup writes a temporary file in that
+directory and replaces `bridge.json` after the new contents are written.
 
 ## Commands
 
@@ -140,6 +149,8 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
   in JSON mode.
 - A terminal JSON diagnostic on stderr has `error` and `code`. An
   `ambiguous` diagnostic includes `candidates` to help choose a target.
+- `setup --json` writes newline-delimited diagnostics to stderr. Progress
+  records have `event` and `message`. A terminal error has `code`.
 - `api --json` prints the compact response when the body is valid JSON.
   Non-2xx responses use the HTTP error mapping. A 2xx response with CLIP
   `errors` exits 1 with `bridge_error`, and a 2xx response with an invalid
@@ -156,6 +167,7 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
 | --------- | ------ | ------- |
 | 0 | | success |
 | 1 | `error`, `bridge_error`, `invalid_response` | operation failed or the bridge response was invalid |
+| 1 | `config_invalid`, `config_unreadable` | configuration is malformed or could not be read |
 | 2 | `usage` | invalid command input |
 | 3 | `not_found`, `ambiguous` | no resource, or more than one, matches the name |
 | 4 | `not_configured`, `unauthorized` | run `huego setup`, or the app key was revoked |

@@ -49,11 +49,12 @@ func usagef(format string, args ...any) error {
 
 // errorReport is the --json error object written to stderr.
 type errorReport struct {
-	Error        string              `json:"error"`
-	Code         string              `json:"code"`
-	Candidates   []string            `json:"candidates,omitempty"`
-	BridgeErrors []hue.ResponseError `json:"bridge_errors,omitempty"`
-	ResponseBody string              `json:"response_body,omitempty"`
+	Error        string                 `json:"error"`
+	Code         string                 `json:"code"`
+	Candidates   []string               `json:"candidates,omitempty"`
+	BridgeErrors []hue.ResponseError    `json:"bridge_errors,omitempty"`
+	ResponseBody string                 `json:"response_body,omitempty"`
+	Bridges      []hue.DiscoveredBridge `json:"bridges,omitempty"`
 }
 
 func classifyError(err error) (errorReport, int) {
@@ -65,11 +66,15 @@ func classifyError(err error) (errorReport, int) {
 		apiErr      *hue.APIError
 		rawResponse *rawJSONResponseError
 		failures    *hue.ResponseErrorList
+		selection   *bridgeSelectionError
 		netErr      net.Error
 		opErr       *net.OpError
 		transport   *hue.TransportError
 	)
 	switch {
+	case errors.As(err, &selection):
+		report.Code, report.Bridges = "ambiguous", selection.bridges
+		return report, exitNotFound
 	case errors.As(err, &usage):
 		report.Code = "usage"
 		return report, exitUsage
@@ -83,6 +88,12 @@ func classifyError(err error) (errorReport, int) {
 	case errors.Is(err, config.ErrNotConfigured):
 		report.Code = "not_configured"
 		return report, exitAuth
+	case errors.Is(err, config.ErrConfigUnreadable):
+		report.Code = "config_unreadable"
+		return report, exitError
+	case errors.Is(err, config.ErrConfigInvalid):
+		report.Code = "config_invalid"
+		return report, exitError
 	case hue.IsAuthError(err):
 		report.Code = "unauthorized"
 		return report, exitAuth

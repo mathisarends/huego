@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mathisarends/huego/internal/hue"
 )
 
 func TestCLIProcess(t *testing.T) {
@@ -94,6 +98,57 @@ func TestNonDataCommandsAndFormatConflict(t *testing.T) {
 	}
 }
 
+func TestSetupCredentialsAndConfigPathAtProcessBoundary(t *testing.T) {
+	const appKey, clientKey = "test-dummy-registration-app-key", "test-dummy-registration-client-key"
+	bridge := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api":
+			_, _ = fmt.Fprintf(w, `[{"success":{"username":%q,"clientkey":%q}}]`, appKey, clientKey)
+		default:
+			if r.Header.Get("hue-application-key") != appKey {
+				t.Error("expected saved app key")
+				http.Error(w, "bad key", http.StatusForbidden)
+				return
+			}
+			if r.URL.Path == "/clip/v2/resource/bridge" {
+				_, _ = io.WriteString(w, `{"data":[{"id":"bridge","owner":{"rid":"device","rtype":"device"}}]}`)
+			} else {
+				_, _ = io.WriteString(w, `{"data":[{"id":"device","metadata":{"name":"Hue Bridge"}}]}`)
+			}
+		}
+	}))
+	defer bridge.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("HUEGO_CONFIG_DIR=config\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	address := strings.TrimPrefix(bridge.URL, "https://")
+	configPath := filepath.Join("config", "bridge.json")
+	for _, extra := range [][]string{nil, {"--json"}} {
+		out, stderr, exit := runCLIProcess(t, dir, append([]string{"setup", "--ip", address}, extra...)...)
+		for _, secret := range []string{appKey, clientKey} {
+			if strings.Contains(out, secret) || strings.Contains(stderr, secret) {
+				t.Fatal("setup output contained a credential")
+			}
+		}
+		if exit != 0 || !strings.Contains(out, address) {
+			t.Fatalf("setup: stdout=%q stderr=%q exit=%d", out, stderr, exit)
+		}
+		if len(extra) > 0 {
+			var result setupResult
+			if json.Unmarshal([]byte(out), &result) != nil || result.ConfigPath != configPath || !strings.Contains(stderr, `"event":"link_button"`) || !json.Valid([]byte(stderr)) {
+				t.Fatalf("setup JSON: stdout=%q stderr=%q", out, stderr)
+			}
+		} else if !strings.Contains(out, configPath) {
+			t.Fatalf("setup path missing: %q", out)
+		}
+		out, stderr, exit = runCLIProcess(t, dir, "bridge", "get", "--json")
+		if exit != 0 || stderr != "" || !strings.Contains(out, address) {
+			t.Fatalf("bridge get: stdout=%q stderr=%q exit=%d", out, stderr, exit)
+		}
+	}
+}
+
 func TestTypedReadsRejectEmptyAndPartialBridgeErrors(t *testing.T) {
 	for _, data := range []string{`[]`, `[{"id":"partial","type":"device"}]`} {
 		withClient(t, newFakeClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -152,5 +207,24 @@ func TestAPITextPreservesNonJSONBody(t *testing.T) {
 	out, err := execute(t, "api", "get", "light")
 	if err != nil || out != "bridge diagnostics\n" {
 		t.Fatalf("stdout=%q err=%v", out, err)
+	}
+}
+
+func TestJSONBridgeSelectionDoesNotPrompt(t *testing.T) {
+	resetFlags(rootCmd)
+	flag := rootCmd.PersistentFlags().Lookup("json")
+	if err := flag.Value.Set("true"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = flag.Value.Set("false") })
+	prepareCommands()
+	bridges := []hue.DiscoveredBridge{{InternalIPAddress: "192.168.1.1"}, {InternalIPAddress: "192.168.1.2"}}
+	_, err := selectBridge(setupCmd, bridges)
+	if err == nil {
+		t.Fatal("expected selection error")
+	}
+	report, exit := classifyError(err)
+	if exit != exitNotFound || report.Code != "ambiguous" || !slices.Equal(report.Bridges, bridges) {
+		t.Fatalf("report=%+v exit=%d", report, exit)
 	}
 }

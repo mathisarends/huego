@@ -26,6 +26,8 @@ func TestClassifyError(t *testing.T) {
 		{"not found", &hue.ResourceNotFoundError{Message: "no light named x"}, "not_found", exitNotFound},
 		{"ambiguous", &hue.AmbiguousNameError{ResourceType: "light", Name: "x", Candidates: []string{"a", "b"}}, "ambiguous", exitNotFound},
 		{"not configured", config.ErrNotConfigured, "not_configured", exitAuth},
+		{"unreadable configuration", config.ErrConfigUnreadable, "config_unreadable", exitError},
+		{"invalid configuration", config.ErrConfigInvalid, "config_invalid", exitError},
 		{"unauthorized", &hue.APIError{StatusCode: http.StatusForbidden}, "unauthorized", exitAuth},
 		{"missing resource", &hue.APIError{StatusCode: http.StatusNotFound}, "not_found", exitNotFound},
 		{"bridge", &hue.APIError{StatusCode: http.StatusInternalServerError}, "bridge_error", exitError},

@@ -2,17 +2,27 @@ package config
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 )
 
-// loadDotEnv reads .env from the current directory and applies any
-// HUEGO_/HUE_ vars it finds, without overriding vars already set in the
-// environment.
-func loadDotEnv() {
+var settings = map[string]bool{
+	"HUEGO_CONFIG_DIR": true,
+	"HUEGO_BRIDGE_IP":  true,
+	"HUEGO_APP_KEY":    true,
+	"HUEGO_CLIENT_KEY": true,
+}
+
+func loadDotEnv() (map[string]string, error) {
+	values := make(map[string]string)
 	f, err := os.Open(".env")
+	if errors.Is(err, os.ErrNotExist) {
+		return values, nil
+	}
 	if err != nil {
-		return
+		return nil, fmt.Errorf("read .env: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -28,9 +38,19 @@ func loadDotEnv() {
 		}
 		key = strings.TrimSpace(key)
 		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if _, set := os.LookupEnv(key); !set {
-			_ = os.Setenv(key, value)
+		if _, set := values[key]; settings[key] && !set {
+			values[key] = value
 		}
 	}
-	_ = scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read .env: %w", err)
+	}
+	return values, nil
+}
+
+func setting(dotenv map[string]string, name string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	return dotenv[name]
 }
