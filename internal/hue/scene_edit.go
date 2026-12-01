@@ -1,6 +1,7 @@
 package hue
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,13 @@ import (
 type SceneLightAction struct {
 	Target ResourceReference `json:"target"`
 	Action map[string]any    `json:"action"`
+}
+
+func (a *SceneLightAction) UnmarshalJSON(data []byte) error {
+	type action SceneLightAction
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*action)(a))
 }
 
 type SceneWrite struct {
@@ -67,6 +75,9 @@ func FindSceneLight(members []Light, target string) (Light, error) {
 			return l, nil
 		}
 	}
+	if isUUID(target) {
+		return Light{}, newResourceNotFoundError("no light with ID %q in the scene group", target)
+	}
 	return matchName("light in scene group", members, target, Light.GetName)
 }
 
@@ -96,7 +107,7 @@ type SceneLightSettings struct {
 }
 
 func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
-	update, err := s.LightingUpdate()
+	update, err := s.LightingUpdate(s.Effect)
 	if err != nil {
 		return err
 	}
@@ -105,7 +116,7 @@ func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
 	}
 	if update.Dimming != nil {
 		if !l.SupportsDimming() {
-			return fmt.Errorf("%s does not support dimming", l.Name())
+			return l.unsupported("dimming")
 		}
 		action["dimming"] = update.Dimming
 	}
@@ -115,17 +126,17 @@ func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
 		delete(action, "effects_v2")
 		if update.Color != nil {
 			if !l.SupportsColor() {
-				return fmt.Errorf("%s does not support color", l.Name())
+				return l.unsupported("color")
 			}
 			delete(action, "color_temperature")
 			action["color"] = update.Color
 		} else {
 			if !l.SupportsTemperature() {
-				return fmt.Errorf("%s does not support color temperature", l.Name())
+				return l.unsupported("color temperature")
 			}
 			m := *update.ColorTemperature.Mirek
 			if r := l.ColorTemperature.MirekSchema; r != nil && (m < r.Minimum || m > r.Maximum) {
-				return fmt.Errorf("temperature outside %s's supported range", l.Name())
+				return &UnsupportedSettingError{TargetID: l.ID, Message: fmt.Sprintf("temperature outside %s's supported range", l.Name())}
 			}
 			delete(action, "color")
 			action["color_temperature"] = update.ColorTemperature
@@ -147,4 +158,8 @@ func (s SceneLightSettings) Apply(l Light, action map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func (l Light) unsupported(setting string) error {
+	return &UnsupportedSettingError{TargetID: l.ID, Message: fmt.Sprintf("%s does not support %s", l.Name(), setting)}
 }

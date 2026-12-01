@@ -49,11 +49,9 @@ func (b *sceneBridge) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		case "scene", "scene/" + sceneEditID:
 			data = "[" + b.scene + "]"
-			if path != "scene" {
-				b.reads++
-				if b.changeOnReread && b.reads > 1 {
-					data = strings.Replace(data, "retired", "new-light", 1)
-				}
+			b.reads++
+			if b.changeOnReread && b.reads > 1 {
+				data = strings.Replace(data, "retired", "new-light", 1)
 			}
 		default:
 			http.NotFound(w, r)
@@ -64,7 +62,9 @@ func (b *sceneBridge) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	req := sceneWriteRequest{method: r.Method, path: path}
 	if r.Method != "DELETE" {
-		if err := json.NewDecoder(r.Body).Decode(&req.body); err != nil {
+		decoder := json.NewDecoder(r.Body)
+		decoder.UseNumber()
+		if err := decoder.Decode(&req.body); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
@@ -84,14 +84,14 @@ func TestSceneEditWrites(t *testing.T) {
 		contains, absent   []string
 	}{
 		{"snapshot", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--capture"}, []string{`"name":"Evening"`, `"on":false`, `"brightness":12`, `"mirek":250`, `"gradient"`, `"effects_v2":{"action":{"effect":"sparkle","parameters":{"speed":0.4}}}`}, []string{"min_dim_level", "points_capable", "mirek_valid", "gamut_type", "outside"}},
-		{"new multi-light scene", "POST", "scene", []string{"create", "Color", "--zone", "Office", "--on", "Desk", "--off", "Strip", "--color", "Desk=red", "--brightness", "a=45", "--transition", "Desk=2", "--effect", "Desk=candle"}, []string{`"rtype":"zone"`, `"duration":2000`, `"on":true`, `"brightness":45`, `"effect":"candle"`, `"color"`}, []string{"gradient", "sparkle", "color_temperature", "outside"}},
+		{"new multi-light scene", "POST", "scene", []string{"create", "Color", "--zone", "Office", "--on", "Desk", "--off", "Strip", "--color", "Desk=red", "--brightness", "a=45", "--transition", "Desk=2", "--effect", "Strip=sparkle"}, []string{`"rtype":"zone"`, `"duration":2000`, `"on":true`, `"brightness":45`, `"effect":"sparkle"`, `"color"`}, []string{"gradient", "color_temperature", "outside"}},
 		{"positive brightness turns on", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--brightness", "Desk=40"}, []string{`"on":true`, `"brightness":40`}, nil},
 		{"explicit off with brightness", "POST", "scene", []string{"create", "Evening", "--room", "Office", "--brightness", "Desk=40", "--off", "Desk"}, []string{`"on":false`, `"brightness":40`}, nil},
 		{"zero turns off", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--brightness", "Desk=0"}, []string{`"on":false`}, []string{`"dimming"`}},
 		{"separate boolean value", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--auto-dynamic", "false"}, []string{`"auto_dynamic":false`}, nil},
 		{"update playback", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--name", "Evening", "--palette", "gold,pink", "--speed", "0", "--auto-dynamic=false"}, []string{`"speed":0`, `"auto_dynamic":false`, `"name":"Evening"`, `"palette"`}, []string{"actions", "group"}},
 		{"recapture", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--capture"}, []string{`"rid":"b"`, `"effect":"sparkle"`}, []string{"metadata", "retired"}},
-		{"edit one", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--temperature", "Desk=3000", "--off", "Desk", "--effect", "Desk=none"}, []string{`"future_feature":{"value":5}`, `"gradient":{"mode":"old"}`, `"on":false`, `"effect":"no_effect"`, `"color_temperature"`}, []string{`"color":`, "palette"}},
+		{"edit one", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--temperature", "Desk=3000", "--off", "Desk"}, []string{`"future_feature":{"value":5}`, `"gradient":{"mode":"old"}`, `"on":false`, `"color_temperature"`}, []string{`"color":`, "palette"}},
 		{"add one", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--effect", "Strip=sparkle"}, []string{`"rid":"b"`, `"effects_v2":{"action":{"effect":"sparkle"}}`}, nil},
 		{"remove", "PUT", "scene/" + sceneEditID, []string{"update", "Reading", "--remove-light", "retired"}, []string{"future_feature"}, []string{"retired"}},
 		{"clone", "POST", "scene", []string{"create", "Copy", "--from", "Reading"}, []string{`"appdata":"saved"`, `"auto_dynamic":false`, `"speed":0.4`, `"name":"Copy"`, "future_feature"}, []string{"status", sceneEditID}},
@@ -226,7 +226,7 @@ func TestCreateUsesExactlyTheRequestedLightSettings(t *testing.T) {
 		t.Fatalf("writes = %+v", b.writes)
 	}
 	want := []any{
-		map[string]any{"target": map[string]any{"rid": "a", "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": 65.0}}},
+		map[string]any{"target": map[string]any{"rid": "a", "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "dimming": map[string]any{"brightness": json.Number("65")}}},
 		map[string]any{"target": map[string]any{"rid": "b", "rtype": "light"}, "action": map[string]any{"on": map[string]any{"on": true}, "effects_v2": map[string]any{"action": map[string]any{"effect": "sparkle"}}}},
 	}
 	if got := b.writes[0].body["actions"]; !reflect.DeepEqual(got, want) {

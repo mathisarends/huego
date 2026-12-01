@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"testing"
-
-	"github.com/mathisarends/huego/internal/hue"
 )
 
 func TestDetailTexts(t *testing.T) {
@@ -24,17 +22,5 @@ func TestDetailTexts(t *testing.T) {
 		if tt.got != tt.want {
 			t.Errorf("got %q, want %q", tt.got, tt.want)
 		}
-	}
-}
-
-func TestFindByIDReportsNotFound(t *testing.T) {
-	lights := []hue.Light{{ID: "a"}}
-	if light, err := findByID(lights, "a", "light"); err != nil || light.ID != "a" {
-		t.Errorf("findByID(a) = %+v, %v", light, err)
-	}
-	if _, err := findByID(lights, "b", "light"); err == nil {
-		t.Error("findByID(b): want not found")
-	} else if _, code := classifyError(err); code != exitNotFound {
-		t.Errorf("findByID(b) exit = %d, want %d", code, exitNotFound)
 	}
 }

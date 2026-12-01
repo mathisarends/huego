@@ -82,16 +82,17 @@ Positive brightness, brightening, color and temperature also turn the lights
 on unless you specify power. Choose one of color, temperature, or effect
 for a light. RGB sets chromaticity. For example, `#400000` selects red, and
 `--brightness 20` sets its dimming level. To request darkness, use `--off`
-or zero brightness. Live color flags reject black because it has no Hue
+or zero brightness. The color flags reject black because it has no Hue
 chromaticity. Saved-scene flags check the selected light's capabilities
 while editing. Live updates send one write and let the bridge validate
 dimming, chromaticity, and temperature. Effects require a read to select
 the supported Hue effect format.
 
-`<target>` is a UUID or a full name; matching ignores case and surrounding
-spaces but never guesses. Scenes and smart scenes also accept
-`<room or zone>/<name>`, since every room tends to have a "Relax". Shell
-completion fills in names from the bridge, for arguments and for `--group`.
+`<target>` is a UUID or a full name. Matching ignores case and surrounding
+spaces. Scenes and smart scenes also accept `<room or zone>/<name>`. If a
+literal name and a qualified name match different resources, use a UUID
+from the ambiguity report. Shell completion and picker output use IDs when
+names cannot identify a single resource.
 
 ```sh
 huego light update "Desk Lamp" --color "#ff8800" --brightness 60 --transition 2
@@ -147,10 +148,32 @@ with a saved scene in its original group. Light flags can override either
 starting point before the scene is written.
 
 `get --json` shows the stored actions, palette and playback settings.
+Pass its `actions` array to `scene create` or `scene update` with
+`--actions -` (stdin) or `--actions '<JSON array>'`. The shape is
+`[{"target":{"rid":"<light ID or full name>","rtype":"light"},"action":{"on":{"on":true}}}]`.
+Updates merge supplied fields into the stored actions and keep omitted
+lights and fields. Use `--replace-actions` with `--actions` to supply the
+complete array. An empty array with replacement clears the actions if
+the bridge accepts it. Structured input uses native CLIP action fields
+and lets the bridge validate those fields.
+
+```sh
+huego scene get Office/Reading --json | jq '.actions' |
+  huego scene create 'Reading copy' --room Office --actions -
+```
+
 After activation, `light get <light> --json` reports the bridge's current
 state. Use `room update <target> --off` or `zone update <target> --off` to switch off
 its lights.
-Serialize edits to the same scene, since Hue writes its actions as one array.
+
+Serialize edits by scene UUID because Hue replaces the whole action array.
+huego checks the array again before writing and reports `conflict` if it
+changed. A writer can still update it between that check and the write.
+Create and rename check the group and normalized name before writing.
+Those checks can race with other writers. Coordinate concurrent operations
+that use the same group and name. After an unconfirmed create, run
+`scene list --group <group-id> --json`, then use `scene get <id> --json` to
+compare any match with the intended scene before retrying.
 
 ## Scripts and agents
 
@@ -165,7 +188,9 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
   text or shell formats. A command group without a subcommand prints help
   in text mode and returns `usage` in JSON mode.
 - A terminal JSON diagnostic on stderr has `error` and `code`. An
-  `ambiguous` diagnostic includes `candidates` to help choose a target.
+  `ambiguous` diagnostic for a resource includes `candidates` with unique
+  IDs. Scene consumers that previously used the qualified labels in
+  `candidates` can display `matches[].display` and pass a candidate ID back.
 - `setup --json` writes newline-delimited diagnostics to stderr. Progress
   records have `event` and `message`. A terminal error has `code`.
 - `api --json` prints the compact response when the body is valid JSON.
@@ -188,9 +213,9 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
 | --------- | ------ | ------- |
 | 0 | | success |
 | 1 | `error`, `bridge_error`, `invalid_response` | operation failed or the bridge response was invalid |
-| 1 | `unsupported_setting`, `state_unknown` | choose a supported setting or read the current state |
+| 1 | `already_exists`, `conflict`, `unsupported_setting`, `state_unknown` | use existing ID, reread before retrying, choose a supported setting, or read the current state |
 | 1 | `config_invalid`, `config_unreadable` | configuration is malformed or could not be read |
-| 2 | `usage` | invalid command input |
+| 2 | `usage` | invalid command input. Local checks run before configuration or bridge access. Bridge-dependent checks may read inventory. |
 | 3 | `not_found`, `ambiguous` | no resource, or more than one, matches the name |
 | 4 | `not_configured`, `unauthorized` | run `huego setup`, or the app key was revoked |
 | 5 | `unreachable` | the bridge did not answer |
@@ -198,6 +223,9 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
 For a light, `kelvin` is the observed white temperature, `--temperature`
 sets it, and `capabilities.temperature` indicates support.
 `capabilities.temperature_kelvin` holds the advertised range when available.
+For a smart scene, `state` is the bridge's status string and `active` is
+`true`, `false`, or `null` for an unrecognized status. Write the schedule state
+with `smart-scene update --active true|false`.
 
 ### Calling huego from another program
 

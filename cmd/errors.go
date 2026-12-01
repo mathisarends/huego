@@ -47,11 +47,19 @@ func usagef(format string, args ...any) error {
 	return usageError{fmt.Errorf(format, args...)}
 }
 
+type targetError struct {
+	code, targetID, message string
+	candidates              []string
+}
+
+func (e *targetError) Error() string { return e.message }
+
 // errorReport is the --json error object written to stderr.
 type errorReport struct {
 	Error          string                 `json:"error"`
 	Code           string                 `json:"code"`
 	Candidates     []string               `json:"candidates,omitempty"`
+	Matches        []hue.Candidate        `json:"matches,omitempty"`
 	TargetID       string                 `json:"target_id,omitempty"`
 	BridgeErrors   []hue.ResponseError    `json:"bridge_errors,omitempty"`
 	ResponseBody   string                 `json:"response_body,omitempty"`
@@ -68,6 +76,7 @@ func classifyError(err error) (errorReport, int) {
 		apiErr      *hue.APIError
 		rawResponse *rawJSONResponseError
 		failures    *hue.ResponseErrorList
+		target      *targetError
 		unsupported *hue.UnsupportedSettingError
 		selection   *bridgeSelectionError
 		netErr      net.Error
@@ -88,7 +97,11 @@ func classifyError(err error) (errorReport, int) {
 	case errors.As(err, &ambiguous):
 		report.Code = "ambiguous"
 		report.Candidates = ambiguous.Candidates
+		report.Matches = ambiguous.Matches
 		return report, exitNotFound
+	case errors.As(err, &target):
+		report.Code, report.TargetID, report.Candidates = target.code, target.targetID, target.candidates
+		return report, exitError
 	case errors.As(err, &unsupported):
 		report.Code, report.TargetID = "unsupported_setting", unsupported.TargetID
 		return report, exitError

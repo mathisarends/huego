@@ -146,9 +146,6 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 	if explicitOn && o.off || o.toggle && (explicitOn || o.off) {
 		return patch, usagef("choose one of --on, --off and --toggle")
 	}
-	if flags.Changed("effect") && (flags.Changed("color") || flags.Changed("temperature")) {
-		return patch, usagef("choose one of --color, --temperature and --effect")
-	}
 	change := hue.StateChange{Brightness: brightness, Transition: transition}
 	if flags.Changed("color") {
 		xy, err := hue.ParseColorXY(o.color)
@@ -177,7 +174,7 @@ func (o lightUpdateFlags) patch(cmd *cobra.Command) (hue.LightUpdate, error) {
 	if flags.Changed("effect") && effect == "" {
 		return patch, usagef("--effect requires a name or none")
 	}
-	patch, err = change.LightingUpdate()
+	patch, err = change.LightingUpdate(effect)
 	if err != nil {
 		return patch, asUsage(err)
 	}

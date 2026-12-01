@@ -350,22 +350,21 @@ type SceneStatus struct {
 }
 
 type Scene struct {
-	Actions     []SceneLightAction `json:"actions,omitempty"`
-	Palette     json.RawMessage    `json:"palette,omitempty"`
-	Speed       *float64           `json:"speed,omitempty"`
-	AutoDynamic *bool              `json:"auto_dynamic,omitempty"`
-	ID          string             `json:"id"`
-	Metadata    NamedMetadata      `json:"metadata"`
-	Group       ResourceReference  `json:"group"`
-	Status      *SceneStatus       `json:"status,omitempty"`
-	GroupName   string             `json:"-"`
+	Actions      []SceneLightAction `json:"actions,omitempty"`
+	Palette      json.RawMessage    `json:"palette,omitempty"`
+	Speed        *float64           `json:"speed,omitempty"`
+	AutoDynamic  *bool              `json:"auto_dynamic,omitempty"`
+	ID           string             `json:"id"`
+	Metadata     NamedMetadata      `json:"metadata"`
+	Group        ResourceReference  `json:"group"`
+	Status       *SceneStatus       `json:"status,omitempty"`
+	GroupName    string             `json:"-"`
+	PickerTarget string             `json:"-"`
 }
 
 func (s Scene) Name() string { return s.Metadata.Name }
 
-// QualifiedName is "<room or zone>/<scene>", which stays unique when several
-// rooms share a scene name. It falls back to the plain name until GroupName
-// has been filled in.
+// QualifiedName is "<room or zone>/<scene>" when GroupName is available.
 func (s Scene) QualifiedName() string {
 	if s.GroupName == "" {
 		return s.Metadata.Name

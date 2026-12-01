@@ -24,7 +24,7 @@ func TestNewGroupViewCountsLightsOn(t *testing.T) {
 func TestNewSceneViewStatus(t *testing.T) {
 	active := hue.SceneStatusActive
 	view := newSceneView(hue.Scene{
-		ID: "scene-1", Metadata: hue.NamedMetadata{Name: "Relax"}, GroupName: "Kitchen",
+		ID: "scene-1", Metadata: hue.NamedMetadata{Name: "Relax"}, GroupName: "Kitchen", PickerTarget: "Kitchen/Relax",
 		Status: &hue.SceneStatus{Active: &active},
 	})
 	if view.Status != "active" || view.Target != "Kitchen/Relax" {
@@ -34,8 +34,8 @@ func TestNewSceneViewStatus(t *testing.T) {
 
 func TestNewSceneViewNoStatus(t *testing.T) {
 	view := newSceneView(hue.Scene{ID: "scene-1", Metadata: hue.NamedMetadata{Name: "Relax"}})
-	if view.Status != "" || view.Target != "Relax" {
-		t.Fatalf("newSceneView() = %+v, want no status and plain target", view)
+	if view.Status != "" || view.Target != "scene-1" {
+		t.Fatalf("newSceneView() = %+v, want no status and an ID target", view)
 	}
 }
 

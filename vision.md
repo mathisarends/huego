@@ -13,3 +13,9 @@ with two `--brightness` flags.
 Give an operation its own verb when it has a distinct effect. For example,
 `scene activate` applies a saved scene to the physical lights. Keeping it
 separate lets an agent prepare and inspect a scene before turning it on.
+
+Use local command help for flags, units, and valid combinations. Document
+JSON fields, exit codes, and retry behavior with the CLI interface. A
+machine-readable command description can be added when an integration
+needs to discover commands at runtime. Derive it from Cobra and the
+validation rules so the description remains tied to the implemented commands.

@@ -11,10 +11,20 @@ type smartSceneView struct {
 	Group  string `json:"group,omitempty"`
 	Target string `json:"target"`
 	State  string `json:"state"`
+	Active *bool  `json:"active"`
 }
 
 func newSmartSceneView(s hue.SmartScene) smartSceneView {
-	return smartSceneView{ID: s.ID, Name: s.GetName(), Group: s.GroupName, Target: s.QualifiedName(), State: string(s.State)}
+	target := s.PickerTarget
+	if target == "" {
+		target = s.ID
+	}
+	view := smartSceneView{ID: s.ID, Name: s.GetName(), Group: s.GroupName, Target: target, State: string(s.State)}
+	if s.State == hue.SmartSceneActive || s.State == hue.SmartSceneInactive {
+		active := s.State == hue.SmartSceneActive
+		view.Active = &active
+	}
+	return view
 }
 
 var smartSceneListing = listing[smartSceneView]{
@@ -68,15 +78,7 @@ var smartSceneGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		id, err := client.SmartScenes.ResolveTarget(cmd.Context(), args[0])
-		if err != nil {
-			return err
-		}
-		scenes, err := client.SmartScenes.ListWithGroupNames(cmd.Context())
-		if err != nil {
-			return err
-		}
-		scene, err := findByID(scenes, id, "smart scene")
+		scene, err := client.SmartScenes.GetWithGroupName(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}

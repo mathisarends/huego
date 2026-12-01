@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -17,7 +18,7 @@ func newScenes(client *Client) *Scenes {
 	return &Scenes{resourceNamespace[Scene]{client: client, resourceType: "scene"}}
 }
 
-func sceneGroup(s *Scene) (string, *string) { return s.Group.RID, &s.GroupName }
+func sceneGroup(s *Scene) (ResourceReference, *string) { return s.Group, &s.GroupName }
 
 // ListWithGroupNames lists scenes with GroupName set to the room or zone each
 // scene belongs to.
@@ -26,7 +27,7 @@ func (n *Scenes) ListWithGroupNames(ctx context.Context) ([]Scene, error) {
 }
 
 func (n *Scenes) ListInGroup(ctx context.Context, group string) ([]Scene, error) {
-	return listWithGroupNames(ctx, n.resourceNamespace, sceneGroup, group)
+	return listWithGroupNames(ctx, n.resourceNamespace, sceneGroup, group, func(s *Scene, target string) { s.PickerTarget = target })
 }
 
 // FindByName accepts a plain scene name or a "<room or zone>/<scene>"
@@ -44,6 +45,17 @@ func (n *Scenes) ResolveTarget(ctx context.Context, target string) (string, erro
 		return "", err
 	}
 	return scene.ID, nil
+}
+
+func (n *Scenes) GetTarget(ctx context.Context, target string) (Scene, error) {
+	if isUUID(target) {
+		return n.GetOne(ctx, target)
+	}
+	return n.FindByName(ctx, target)
+}
+
+func (n *Scenes) GetWithGroupName(ctx context.Context, target string) (Scene, error) {
+	return getWithGroupName(ctx, n.resourceNamespace, sceneGroup, target)
 }
 
 func (n *Scenes) Recall(ctx context.Context, id string, request SceneRecallRequest) (APIResponse[ResourceIdentifier], error) {
@@ -89,9 +101,9 @@ type groupedResource interface {
 	QualifiedName() string
 }
 
-// groupSlot returns the room or zone ID a resource belongs to and where to
+// groupSlot returns the room or zone a resource belongs to and where to
 // store that group's name.
-type groupSlot[T any] func(*T) (groupID string, groupName *string)
+type groupSlot[T any] func(*T) (group ResourceReference, groupName *string)
 
 func (c *Client) groupNames(ctx context.Context) (map[string]string, error) {
 	names := map[string]string{}
@@ -113,13 +125,13 @@ func fillGroupNames[T any](ctx context.Context, c *Client, items []T, slot group
 		return nil, err
 	}
 	for i := range items {
-		id, name := slot(&items[i])
-		*name = names[id]
+		group, name := slot(&items[i])
+		*name = names[group.RID]
 	}
 	return names, nil
 }
 
-func listWithGroupNames[T named](ctx context.Context, r resourceNamespace[T], slot groupSlot[T], group string) ([]T, error) {
+func listWithGroupNames[T groupedResource](ctx context.Context, r resourceNamespace[T], slot groupSlot[T], group string, setTarget func(*T, string)) ([]T, error) {
 	items, err := r.List(ctx)
 	if err != nil {
 		return nil, err
@@ -127,6 +139,17 @@ func listWithGroupNames[T named](ctx context.Context, r resourceNamespace[T], sl
 	names, err := fillGroupNames(ctx, r.client, items, slot)
 	if err != nil {
 		return nil, err
+	}
+	counts := map[string]int{}
+	for _, item := range items {
+		name, qualified := normalizeName(item.GetName()), normalizeName(item.QualifiedName())
+		counts[name]++
+		if name != qualified {
+			counts[qualified]++
+		}
+	}
+	for i, item := range items {
+		setTarget(&items[i], pickerTarget(item.QualifiedName(), item.GetID(), counts))
 	}
 	if group == "" {
 		return items, nil
@@ -137,7 +160,7 @@ func listWithGroupNames[T named](ctx context.Context, r resourceNamespace[T], sl
 		matches = append(matches, group)
 	} else {
 		for id, name := range names {
-			if strings.EqualFold(name, group) {
+			if normalizeName(name) == normalizeName(group) {
 				matches = append(matches, id)
 			}
 		}
@@ -148,8 +171,8 @@ func listWithGroupNames[T named](ctx context.Context, r resourceNamespace[T], sl
 		return nil, newResourceNotFoundError("no room or zone named %q. Known: %s", group, strings.Join(known, ", "))
 	case 1:
 		return slices.DeleteFunc(items, func(item T) bool {
-			id, _ := slot(&item)
-			return id != matches[0]
+			group, _ := slot(&item)
+			return group.RID != matches[0]
 		}), nil
 	default:
 		slices.Sort(matches)
@@ -157,9 +180,41 @@ func listWithGroupNames[T named](ctx context.Context, r resourceNamespace[T], sl
 	}
 }
 
-// findGrouped matches a plain or a "<room or zone>/<name>" qualified name.
-// Room and zone names are only fetched when the plain name is missing or
-// ambiguous, to keep the common case to one request.
+func getWithGroupName[T groupedResource](ctx context.Context, r resourceNamespace[T], slot groupSlot[T], target string) (T, error) {
+	var item T
+	var err error
+	if isUUID(target) {
+		item, err = r.GetOne(ctx, target)
+	} else {
+		item, err = findGrouped(ctx, r, target, slot)
+	}
+	if err != nil {
+		return item, err
+	}
+	scope, label := slot(&item)
+	if *label != "" || scope.RID == "" {
+		return item, nil
+	}
+	var group Group
+	switch scope.RType {
+	case ResourceTypeRoom:
+		group, err = r.client.Rooms.GetOne(ctx, scope.RID)
+	case ResourceTypeZone:
+		group, err = r.client.Zones.GetOne(ctx, scope.RID)
+	default:
+		names, err := r.client.groupNames(ctx)
+		*label = names[scope.RID]
+		return item, err
+	}
+	var missing *ResourceNotFoundError
+	var apiErr *APIError
+	if errors.As(err, &missing) || errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return item, nil
+	}
+	*label = group.Name()
+	return item, err
+}
+
 func findGrouped[T groupedResource](ctx context.Context, r resourceNamespace[T], name string, slot groupSlot[T]) (T, error) {
 	var zero T
 	items, err := r.List(ctx)
@@ -167,28 +222,44 @@ func findGrouped[T groupedResource](ctx context.Context, r resourceNamespace[T],
 		return zero, err
 	}
 	item, plainErr := matchName(r.resourceType, items, name, T.GetName)
-	if plainErr == nil {
+	if plainErr == nil && !strings.Contains(name, "/") {
 		return item, nil
 	}
 
 	if _, err := fillGroupNames(ctx, r.client, items, slot); err != nil {
 		return zero, err
 	}
-	item, qualifiedErr := matchName(r.resourceType, items, name, T.QualifiedName)
-	if qualifiedErr == nil {
-		return item, nil
-	}
+	return matchGrouped(r.resourceType, items, name, slot)
+}
 
-	var ambiguous *AmbiguousNameError
-	if errors.As(plainErr, &ambiguous) {
-		ambiguous.Candidates = ambiguous.Candidates[:0]
-		wanted := normalizeName(name)
-		for _, item := range items {
-			if normalizeName(item.GetName()) == wanted {
-				ambiguous.Candidates = append(ambiguous.Candidates, item.QualifiedName())
-			}
+func matchGrouped[T groupedResource](kind string, items []T, name string, slot groupSlot[T]) (T, error) {
+	wanted := normalizeName(name)
+	var matches []T
+	for _, item := range items {
+		if normalizeName(item.GetName()) == wanted || normalizeName(item.QualifiedName()) == wanted {
+			matches = append(matches, item)
 		}
-		return zero, ambiguous
 	}
-	return zero, qualifiedErr
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) == 0 {
+		return matchName(kind, items, name, T.QualifiedName)
+	}
+	var zero T
+	ambiguous := &AmbiguousNameError{ResourceType: kind, Name: name}
+	slices.SortFunc(matches, func(a, b T) int { return strings.Compare(a.GetID(), b.GetID()) })
+	for _, item := range matches {
+		id := item.GetID()
+		if slices.Contains(ambiguous.Candidates, id) {
+			continue
+		}
+		group, _ := slot(&item)
+		ambiguous.Candidates = append(ambiguous.Candidates, id)
+		ambiguous.Matches = append(ambiguous.Matches, Candidate{ID: id, Name: item.GetName(), Display: item.QualifiedName(), Group: &group})
+	}
+	if len(ambiguous.Candidates) == 1 {
+		return matches[0], nil
+	}
+	return zero, ambiguous
 }

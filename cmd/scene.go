@@ -43,19 +43,14 @@ var sceneGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		id, err := client.Scenes.ResolveTarget(cmd.Context(), args[0])
-		if err != nil {
-			return err
-		}
-		scenes, err := client.Scenes.ListWithGroupNames(cmd.Context())
-		if err != nil {
-			return err
-		}
-		scene, err := findByID(scenes, id, "scene")
+		scene, err := client.Scenes.GetWithGroupName(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}
 		view := newSceneView(scene)
+		if scene.Actions == nil {
+			scene.Actions = []hue.SceneLightAction{}
+		}
 		details := struct {
 			sceneView
 			Actions     []hue.SceneLightAction `json:"actions"`
