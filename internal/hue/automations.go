@@ -3,6 +3,8 @@ package hue
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 )
 
 const (
@@ -21,6 +23,28 @@ type Automation struct {
 	Metadata      NamedMetadata   `json:"metadata"`
 	Configuration json.RawMessage `json:"configuration,omitempty"`
 	ScriptName    string          `json:"-"`
+}
+
+func (n *Automations) GetWithScript(ctx context.Context, target string) (Automation, error) {
+	var automation Automation
+	var err error
+	if isUUID(target) {
+		automation, err = n.GetOne(ctx, target)
+	} else {
+		automation, err = n.FindByName(ctx, target)
+	}
+	if err != nil || automation.ScriptID == "" {
+		return automation, err
+	}
+	scripts := resourceNamespace[behaviorScript]{client: n.client, resourceType: string(ResourceTypeBehaviorScript)}
+	script, err := scripts.GetOne(ctx, automation.ScriptID)
+	var missing *ResourceNotFoundError
+	var apiErr *APIError
+	if errors.As(err, &missing) || errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return automation, nil
+	}
+	automation.ScriptName = script.GetName()
+	return automation, err
 }
 
 func (a Automation) GetID() string   { return a.ID }

@@ -21,6 +21,13 @@ var lightListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if namesEnabled(cmd) {
+			lights, err := client.Lights.List(cmd.Context())
+			if err != nil {
+				return err
+			}
+			return writeNames(cmd.OutOrStdout(), hue.PickerTargets(lights))
+		}
 		lights, err := client.Lights.ListWithRooms(cmd.Context())
 		if err != nil {
 			return err
@@ -34,15 +41,11 @@ var lightGetCmd = &cobra.Command{
 	Short: "Show one light's state and capabilities",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		client, id, err := resolveTarget(cmd, lightTarget, args[0])
+		client, err := newClient()
 		if err != nil {
 			return err
 		}
-		lights, err := client.Lights.ListWithRooms(cmd.Context())
-		if err != nil {
-			return err
-		}
-		light, err := findByID(lights, id, "light")
+		light, err := client.Lights.GetWithRoom(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}

@@ -233,7 +233,7 @@ func (l Light) ApplyEffect(patch *LightUpdate, effect string) error {
 		patch.Effects = &EffectsState{Effect: effect}
 		patch.EffectsV2 = nil
 	default:
-		return fmt.Errorf("light %q does not support effect %q; supported: %s", l.Name(), effect, strings.Join(l.SupportedEffects(), ", "))
+		return &UnsupportedSettingError{TargetID: l.ID, Message: fmt.Sprintf("light %q does not support effect %q; supported: %s", l.Name(), effect, strings.Join(l.SupportedEffects(), ", "))}
 	}
 	return nil
 }
@@ -265,8 +265,12 @@ func (g Group) Name() string    { return g.Metadata.Name }
 func (g Group) GetID() string   { return g.ID }
 func (g Group) GetName() string { return g.Metadata.Name }
 
-// IsOn reports the aggregate state: a group is on while any light in it is.
-func (g Group) IsOn() bool { return g.State != nil && g.State.On != nil && g.State.On.On }
+func (g Group) Power() *bool {
+	if g.State == nil || g.State.On == nil {
+		return nil
+	}
+	return &g.State.On.On
+}
 
 // Brightness is the bridge's aggregate brightness over the group's lights
 // that are on, or nil when no state has been loaded.
@@ -312,6 +316,24 @@ type GroupedLight struct {
 	Dimming          *DimmingState          `json:"dimming,omitempty"`
 	ColorTemperature *ColorTemperatureState `json:"color_temperature,omitempty"`
 	Color            *ColorState            `json:"color,omitempty"`
+}
+
+func (g *GroupedLight) UnmarshalJSON(data []byte) error {
+	type groupedLight GroupedLight
+	var raw struct {
+		groupedLight
+		On *struct {
+			On *bool `json:"on"`
+		} `json:"on"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*g = GroupedLight(raw.groupedLight)
+	if raw.On != nil && raw.On.On != nil {
+		g.On = &OnState{On: *raw.On.On}
+	}
+	return nil
 }
 
 type SceneStatusValue string

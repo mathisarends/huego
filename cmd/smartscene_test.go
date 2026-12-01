@@ -145,7 +145,8 @@ func TestSmartSceneActivateAndDeactivate(t *testing.T) {
 var automationGets = map[string]string{
 	"/behavior_instance": `{"errors":[],"data":[{"id":"` + wakeUpID + `","script_id":"` + wakeUpScriptID + `",
 		"enabled":true,"status":"running","metadata":{"name":"Weekday wake-up"},"configuration":{"when":{"time_point":{"type":"time"}}}}]}`,
-	"/behavior_script": `{"errors":[],"data":[{"id":"` + wakeUpScriptID + `","metadata":{"name":"Wake up","category":"automation"}}]}`,
+	"/behavior_script":                   `{"errors":[],"data":[{"id":"` + wakeUpScriptID + `","metadata":{"name":"Wake up","category":"automation"}}]}`,
+	"/behavior_script/" + wakeUpScriptID: `{"errors":[],"data":[{"id":"` + wakeUpScriptID + `","metadata":{"name":"Wake up","category":"automation"}}]}`,
 }
 
 func TestAutomationList(t *testing.T) {

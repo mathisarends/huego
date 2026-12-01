@@ -71,7 +71,7 @@ Rooms, zones, and the home act through their grouped light.
 
 | Flag | Meaning |
 | ---- | ------- |
-| `--on`, `--off`, `--toggle` | Choose one power operation. Toggle reads the current state first. |
+| `--on`, `--on=false`, `--off`, `--toggle` | Choose one power operation. Toggle reads the current state first. |
 | `-b, --brightness PERCENT` | Set brightness from 0 to 100. Zero turns the lights off. |
 | `--brightness-delta POINTS` | Change brightness by a signed step, from -100 to 100. Dimming stops at the minimum. |
 | `--color COLOR`, `--temperature KELVIN` | Choose a named color, hex RGB, or white temperature (2000-6536 K). |
@@ -79,7 +79,14 @@ Rooms, zones, and the home act through their grouped light.
 | `-t, --transition SECONDS` | Fade to the requested settings over this duration. |
 
 Positive brightness, brightening, color and temperature also turn the lights
-on unless you specify a power operation. Use `identify` to make the lights breathe.
+on unless you specify power. Choose one of color, temperature, or effect
+for a light. RGB sets chromaticity. For example, `#400000` selects red, and
+`--brightness 20` sets its dimming level. To request darkness, use `--off`
+or zero brightness. Live color flags reject black because it has no Hue
+chromaticity. Saved-scene flags check the selected light's capabilities
+while editing. Live updates send one write and let the bridge validate
+dimming, chromaticity, and temperature. Effects require a read to select
+the supported Hue effect format.
 
 `<target>` is a UUID or a full name; matching ignores case and surrounding
 spaces but never guesses. Scenes and smart scenes also accept
@@ -88,6 +95,7 @@ completion fills in names from the bridge, for arguments and for `--group`.
 
 ```sh
 huego light update "Desk Lamp" --color "#ff8800" --brightness 60 --transition 2
+huego light update "Desk Lamp" --on=false --brightness 40
 huego light update "Desk Lamp" --effect candle
 huego room update Kitchen --brightness-delta -20
 huego home update --off --transition 3
@@ -100,6 +108,12 @@ huego smart-scene update "Office/Natural light" --active true
 huego automation update "Weekday wake-up" --enabled false
 huego api get behavior_instance/<id>
 ```
+
+Read the current state after an unconfirmed toggle or brightness delta
+before deciding whether to retry. Repeating either operation applies it
+again. A room, zone, or home with unavailable aggregate power has `on: null`
+in JSON. Toggling it requires a known state. A contact report can have
+`open`, `closed`, or `unknown` as its value.
 
 ### Creating and editing scenes
 
@@ -142,11 +156,14 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
 
 - Data commands accept `--json`. Lists return an array, including `[]` for no
   matches. `get` returns an object. Successful writes report a bridge
-  acknowledgment. `events --json` emits one JSON object per line.
-- `list --names` prints one name per line. Use either `--names` or `--json`.
-  Help, version, and completion keep their text or shell formats. A command
-  group without a subcommand prints help in text mode and returns `usage`
-  in JSON mode.
+  acknowledgment. Room, zone, and home update receipts include
+  `target: {id, type}` for the addressed group, `affected: [{id, type}]` for
+  the acknowledged services, and the original `data` and `errors` fields.
+  Get the resource afterward when you need its observed state.
+- `list --names` prints one usable target per line. Sensor targets are IDs.
+  Use either `--names` or `--json`. Help, version, and completion keep their
+  text or shell formats. A command group without a subcommand prints help
+  in text mode and returns `usage` in JSON mode.
 - A terminal JSON diagnostic on stderr has `error` and `code`. An
   `ambiguous` diagnostic includes `candidates` to help choose a target.
 - `setup --json` writes newline-delimited diagnostics to stderr. Progress
@@ -158,6 +175,10 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
   in `response_body` on stderr. Valid response bodies remain
   on stdout on failure, including acknowledgment data from partial success.
   Text mode also prints non-JSON response bodies.
+- A failed multi-sensor update may emit confirmed receipts to stdout.
+  Its stderr error includes `sensor_progress` with `confirmed`, `rejected`,
+  `unknown`, and `pending` sensor IDs. Read the unknown IDs with
+  `sensor get <id> --json` to check their state before retrying.
 - An output write failure stops the command. A closed pipe can end the
   producer with SIGPIPE on Unix or an output error on platforms that
   return a write failure. Consumers that deliberately close the pipe early
@@ -167,11 +188,16 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
 | --------- | ------ | ------- |
 | 0 | | success |
 | 1 | `error`, `bridge_error`, `invalid_response` | operation failed or the bridge response was invalid |
+| 1 | `unsupported_setting`, `state_unknown` | choose a supported setting or read the current state |
 | 1 | `config_invalid`, `config_unreadable` | configuration is malformed or could not be read |
 | 2 | `usage` | invalid command input |
 | 3 | `not_found`, `ambiguous` | no resource, or more than one, matches the name |
 | 4 | `not_configured`, `unauthorized` | run `huego setup`, or the app key was revoked |
 | 5 | `unreachable` | the bridge did not answer |
+
+For a light, `kelvin` is the observed white temperature, `--temperature`
+sets it, and `capabilities.temperature` indicates support.
+`capabilities.temperature_kelvin` holds the advertised range when available.
 
 ### Calling huego from another program
 

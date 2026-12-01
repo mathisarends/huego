@@ -49,12 +49,14 @@ func usagef(format string, args ...any) error {
 
 // errorReport is the --json error object written to stderr.
 type errorReport struct {
-	Error        string                 `json:"error"`
-	Code         string                 `json:"code"`
-	Candidates   []string               `json:"candidates,omitempty"`
-	BridgeErrors []hue.ResponseError    `json:"bridge_errors,omitempty"`
-	ResponseBody string                 `json:"response_body,omitempty"`
-	Bridges      []hue.DiscoveredBridge `json:"bridges,omitempty"`
+	Error          string                 `json:"error"`
+	Code           string                 `json:"code"`
+	Candidates     []string               `json:"candidates,omitempty"`
+	TargetID       string                 `json:"target_id,omitempty"`
+	BridgeErrors   []hue.ResponseError    `json:"bridge_errors,omitempty"`
+	ResponseBody   string                 `json:"response_body,omitempty"`
+	SensorProgress *hue.SensorWriteError  `json:"sensor_progress,omitempty"`
+	Bridges        []hue.DiscoveredBridge `json:"bridges,omitempty"`
 }
 
 func classifyError(err error) (errorReport, int) {
@@ -66,11 +68,16 @@ func classifyError(err error) (errorReport, int) {
 		apiErr      *hue.APIError
 		rawResponse *rawJSONResponseError
 		failures    *hue.ResponseErrorList
+		unsupported *hue.UnsupportedSettingError
 		selection   *bridgeSelectionError
 		netErr      net.Error
 		opErr       *net.OpError
 		transport   *hue.TransportError
 	)
+	errors.As(err, &report.SensorProgress)
+	if report.SensorProgress != nil {
+		report.TargetID = report.SensorProgress.DeviceID
+	}
 	switch {
 	case errors.As(err, &selection):
 		report.Code, report.Bridges = "ambiguous", selection.bridges
@@ -82,6 +89,9 @@ func classifyError(err error) (errorReport, int) {
 		report.Code = "ambiguous"
 		report.Candidates = ambiguous.Candidates
 		return report, exitNotFound
+	case errors.As(err, &unsupported):
+		report.Code, report.TargetID = "unsupported_setting", unsupported.TargetID
+		return report, exitError
 	case errors.As(err, &notFound), errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound:
 		report.Code = "not_found"
 		return report, exitNotFound
@@ -108,6 +118,9 @@ func classifyError(err error) (errorReport, int) {
 		return report, exitError
 	case errors.Is(err, hue.ErrInvalidResponse):
 		report.Code = "invalid_response"
+		return report, exitError
+	case errors.Is(err, hue.ErrUnknownState):
+		report.Code = "state_unknown"
 		return report, exitError
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &transport), errors.As(err, &opErr), errors.As(err, &netErr) && netErr.Timeout():
 		report.Code = "unreachable"

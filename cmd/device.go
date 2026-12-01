@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -74,6 +75,7 @@ var sensorListing = listing[sensorView]{
 	row: func(v sensorView) []string {
 		return []string{v.Device, v.Type, v.valueText(), v.enabledText(), changedText(v.Changed), v.ID}
 	},
+	name: func(v sensorView) string { return v.ID },
 }
 
 func changedText(changed string) string {
@@ -150,7 +152,6 @@ var deviceListing = listing[deviceView]{
 	row: func(v deviceView) []string {
 		return []string{v.Name, v.Product, orDash(v.Connectivity), v.batteryText(), v.SoftwareVersion, v.ID}
 	},
-	name: func(v deviceView) string { return v.Name },
 }
 
 func (v deviceView) fields() []field {
@@ -195,6 +196,13 @@ var deviceListCmd = &cobra.Command{
 		client, err := newClient()
 		if err != nil {
 			return err
+		}
+		if namesEnabled(cmd) {
+			devices, err := client.Devices.List(cmd.Context())
+			if err != nil {
+				return err
+			}
+			return writeNames(cmd.OutOrStdout(), hue.PickerTargets(devices))
 		}
 		devices, err := client.Devices.ListDetailed(cmd.Context())
 		if err != nil {
@@ -305,9 +313,6 @@ func newSensorUpdateCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if sensor.Enabled == nil {
-			return usagef("sensor %q has no enabled setting", target)
-		}
 		resp, err := client.Devices.SetSensorEnabled(cmd.Context(), sensor, enabled)
 		if err != nil {
 			return err
@@ -327,6 +332,11 @@ func newDeviceUpdateCommand() *cobra.Command {
 		}
 		resp, err := client.Devices.SetSensorsEnabled(cmd.Context(), device, enabled)
 		if err != nil {
+			if len(resp.Data) > 0 || len(resp.Errors) > 0 {
+				if _, writeErr := writeJSON(cmd, resp); writeErr != nil {
+					return errors.Join(err, writeErr)
+				}
+			}
 			return err
 		}
 		return writeResponse(cmd, device.GetName(), resp)
@@ -394,6 +404,7 @@ func init() {
 	deviceCmd.AddCommand(deviceListCmd, deviceGetCmd, newDeviceUpdateCommand())
 
 	sensorListCmd.Flags().StringSlice("type", nil, "only these sensor types: "+sensorTypeNames())
+	addNamesFlag(sensorListCmd)
 	sensorCmd.AddCommand(
 		sensorListCmd, sensorGetCmd,
 		newSensorUpdateCommand(),

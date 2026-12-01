@@ -196,7 +196,7 @@ func TestGroupsIsOn(t *testing.T) {
 	}
 }
 
-func TestGroupsIsOnFalseWhenOnStateMissing(t *testing.T) {
+func TestGroupsIsOnFailsWhenOnStateMissing(t *testing.T) {
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/clip/v2/resource/room/room-1":
@@ -213,12 +213,8 @@ func TestGroupsIsOnFalseWhenOnStateMissing(t *testing.T) {
 		}
 	})
 
-	on, err := client.Rooms.IsOn(t.Context(), "room-1")
-	if err != nil {
-		t.Fatalf("IsOn() error = %v", err)
-	}
-	if on {
-		t.Fatal("IsOn() = true, want false")
+	if _, err := client.Rooms.IsOn(t.Context(), "room-1"); err == nil || !strings.Contains(err.Error(), "unknown") {
+		t.Fatalf("IsOn() error = %v, want unknown state", err)
 	}
 }
 

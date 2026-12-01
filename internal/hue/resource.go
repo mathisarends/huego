@@ -2,6 +2,7 @@ package hue
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -79,6 +80,7 @@ func matchName[T named](resourceType string, resources []T, name string, label f
 		for i, res := range matches {
 			ids[i] = res.GetID()
 		}
+		slices.Sort(ids)
 		return zero, &AmbiguousNameError{ResourceType: resourceType, Name: name, Candidates: ids}
 	}
 }
@@ -97,6 +99,27 @@ func (r resourceNamespace[T]) ResolveTarget(ctx context.Context, target string) 
 
 func normalizeName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// PickerTargets returns names where they can be resolved uniquely and IDs otherwise.
+func PickerTargets[T named](items []T) []string {
+	counts := make(map[string]int, len(items))
+	for _, item := range items {
+		counts[normalizeName(item.GetName())]++
+	}
+	targets := make([]string, len(items))
+	for i, item := range items {
+		targets[i] = pickerTarget(item.GetName(), item.GetID(), counts)
+	}
+	return targets
+}
+
+func pickerTarget(name, id string, counts map[string]int) string {
+	key := normalizeName(name)
+	if key == "" || counts[key] != 1 || isUUID(key) || strings.ContainsAny(name, "\r\n\t") {
+		return id
+	}
+	return name
 }
 
 func isUUID(s string) bool {

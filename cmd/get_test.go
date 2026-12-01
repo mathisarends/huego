@@ -15,8 +15,8 @@ func homeFixture(t *testing.T) http.HandlerFunc {
 	mirek := 370
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/clip/v2/resource/light":
-			writeJSONFixture(t, w, hue.APIResponse[hue.Light]{Data: []hue.Light{
+		case "/clip/v2/resource/light", "/clip/v2/resource/light/" + deskLampID:
+			lights := []hue.Light{
 				{
 					ID:       deskLampID,
 					Metadata: hue.NamedMetadata{Name: "Desk Lamp", Archetype: "desk_lamp"},
@@ -29,7 +29,11 @@ func homeFixture(t *testing.T) http.HandlerFunc {
 					},
 				},
 				{ID: "light-2", Metadata: hue.NamedMetadata{Name: "Hallway"}, Owner: hue.ResourceReference{RID: "device-2"}},
-			}})
+			}
+			if r.URL.Path != "/clip/v2/resource/light" {
+				lights = lights[:1]
+			}
+			writeJSONFixture(t, w, hue.APIResponse[hue.Light]{Data: lights})
 		case "/clip/v2/resource/room":
 			writeJSONFixture(t, w, hue.APIResponse[hue.Group]{Data: []hue.Group{{
 				ID:       "room-1",

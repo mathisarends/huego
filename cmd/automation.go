@@ -43,7 +43,6 @@ var automationListing = listing[automationView]{
 	row: func(v automationView) []string {
 		return []string{v.Name, orDash(v.Type), yesNo(v.Enabled), orDash(v.Status), v.ID}
 	},
-	name: func(v automationView) string { return v.Name },
 }
 
 func (v automationView) fields() []field {
@@ -73,6 +72,13 @@ var automationListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if namesEnabled(cmd) {
+			automations, err := client.Automations.List(cmd.Context())
+			if err != nil {
+				return err
+			}
+			return writeNames(cmd.OutOrStdout(), hue.PickerTargets(automations))
+		}
 		automations, err := client.Automations.ListWithScripts(cmd.Context())
 		if err != nil {
 			return err
@@ -90,15 +96,7 @@ var automationGetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		id, err := client.Automations.ResolveTarget(cmd.Context(), args[0])
-		if err != nil {
-			return err
-		}
-		automations, err := client.Automations.ListWithScripts(cmd.Context())
-		if err != nil {
-			return err
-		}
-		automation, err := findByID(automations, id, "automation")
+		automation, err := client.Automations.GetWithScript(cmd.Context(), args[0])
 		if err != nil {
 			return err
 		}

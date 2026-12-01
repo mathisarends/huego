@@ -10,10 +10,11 @@ import (
 )
 
 type capabilities struct {
-	Dimming     bool     `json:"dimming"`
-	Color       bool     `json:"color"`
-	Temperature *[2]int  `json:"temperature_kelvin,omitempty"`
-	Effects     []string `json:"effects,omitempty"`
+	Dimming             bool     `json:"dimming"`
+	Color               bool     `json:"color"`
+	Temperature         *[2]int  `json:"temperature_kelvin,omitempty"`
+	SupportsTemperature bool     `json:"temperature"`
+	Effects             []string `json:"effects,omitempty"`
 }
 
 type lightView struct {
@@ -41,10 +42,11 @@ func newLightView(l hue.Light) lightView {
 		Color:      l.Hex(),
 		Effect:     l.ActiveEffect(),
 		Capabilities: capabilities{
-			Dimming:     l.SupportsDimming(),
-			Color:       l.SupportsColor(),
-			Temperature: l.KelvinRange(),
-			Effects:     l.SupportedEffects(),
+			Dimming:             l.SupportsDimming(),
+			Color:               l.SupportsColor(),
+			Temperature:         l.KelvinRange(),
+			SupportsTemperature: l.SupportsTemperature(),
+			Effects:             l.SupportedEffects(),
 		},
 	}
 }
@@ -54,7 +56,6 @@ var lightListing = listing[lightView]{
 	row: func(v lightView) []string {
 		return []string{v.Name, orDash(v.Room), onOff(v.On), percent(v.Brightness), v.colorText(), v.ID}
 	},
-	name: func(v lightView) string { return v.Name },
 }
 
 func (v lightView) colorText() string {
@@ -78,6 +79,8 @@ func (v lightView) fields() []field {
 	}
 	if r := v.Capabilities.Temperature; r != nil {
 		supports = append(supports, fmt.Sprintf("temperature %d-%dK", r[0], r[1]))
+	} else if v.Capabilities.SupportsTemperature {
+		supports = append(supports, "temperature")
 	}
 	return []field{
 		{"Name", v.Name},
@@ -102,7 +105,7 @@ type groupLight struct {
 type groupView struct {
 	ID         string       `json:"id"`
 	Name       string       `json:"name"`
-	On         bool         `json:"on"`
+	On         *bool        `json:"on"`
 	Brightness *float64     `json:"brightness,omitempty"`
 	Lights     []groupLight `json:"lights"`
 }
@@ -112,7 +115,7 @@ func newGroupView(g hue.Group) groupView {
 	for i, l := range g.Lights {
 		lights[i] = groupLight{ID: l.ID, Name: l.Name(), On: l.IsOn()}
 	}
-	return groupView{ID: g.ID, Name: g.Name(), On: g.IsOn(), Brightness: g.Brightness(), Lights: lights}
+	return groupView{ID: g.ID, Name: g.Name(), On: g.Power(), Brightness: g.Brightness(), Lights: lights}
 }
 
 func (v groupView) lightsOn() int {
@@ -128,9 +131,8 @@ func (v groupView) lightsOn() int {
 var groupListing = listing[groupView]{
 	headers: []string{"NAME", "STATE", "BRIGHTNESS", "LIGHTS ON", "ID"},
 	row: func(v groupView) []string {
-		return []string{v.Name, onOff(v.On), percent(v.Brightness), fmt.Sprintf("%d/%d", v.lightsOn(), len(v.Lights)), v.ID}
+		return []string{v.Name, powerText(v.On), percent(v.Brightness), fmt.Sprintf("%d/%d", v.lightsOn(), len(v.Lights)), v.ID}
 	},
-	name: func(v groupView) string { return v.Name },
 }
 
 func (v groupView) fields() []field {
@@ -141,7 +143,7 @@ func (v groupView) fields() []field {
 	return []field{
 		{"Name", v.Name},
 		{"ID", v.ID},
-		{"State", onOff(v.On)},
+		{"State", powerText(v.On)},
 		{"Brightness", percent(v.Brightness)},
 		{"Lights", strings.Join(lights, ", ")},
 	}
@@ -195,6 +197,13 @@ func onOff(on bool) string {
 	return "off"
 }
 
+func powerText(on *bool) string {
+	if on == nil {
+		return "unknown"
+	}
+	return onOff(*on)
+}
+
 func percent(value *float64) string {
 	if value == nil {
 		return "-"
@@ -213,8 +222,18 @@ func writeResponse(cmd *cobra.Command, target string, resp hue.APIResponse[hue.R
 	return writeMutationResponse(cmd, "Updated", target, resp)
 }
 
-func writeMutationResponse(cmd *cobra.Command, verb, target string, resp hue.APIResponse[hue.ResourceIdentifier]) error {
-	written, err := writeJSON(cmd, resp)
+func writeMutationResponse(cmd *cobra.Command, verb, target string, resp hue.APIResponse[hue.ResourceIdentifier], addressed ...serviceRef) error {
+	var result any = resp
+	if len(addressed) > 0 {
+		result = struct {
+			hue.APIResponse[hue.ResourceIdentifier]
+			Target   serviceRef   `json:"target"`
+			Affected []serviceRef `json:"affected"`
+		}{resp, addressed[0], mapViews(resp.Data, func(ref hue.ResourceIdentifier) serviceRef {
+			return serviceRef{ID: ref.RID, Type: string(ref.RType)}
+		})}
+	}
+	written, err := writeJSON(cmd, result)
 	if err != nil {
 		return err
 	}

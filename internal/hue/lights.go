@@ -31,9 +31,35 @@ func (n *Lights) ListWithRooms(ctx context.Context) ([]Light, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := n.fillRooms(ctx, lights); err != nil {
+		return nil, err
+	}
+	return lights, nil
+}
+
+func (n *Lights) GetWithRoom(ctx context.Context, target string) (Light, error) {
+	var light Light
+	var err error
+	if isUUID(target) {
+		light, err = n.GetOne(ctx, target)
+	} else {
+		light, err = n.FindByName(ctx, target)
+	}
+	if err != nil {
+		return Light{}, err
+	}
+	lights := []Light{light}
+	err = n.fillRooms(ctx, lights)
+	return lights[0], err
+}
+
+func (n *Lights) fillRooms(ctx context.Context, lights []Light) error {
+	if len(lights) == 0 {
+		return nil
+	}
 	rooms, err := n.client.Rooms.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for i := range lights {
 		for _, room := range rooms {
@@ -43,7 +69,7 @@ func (n *Lights) ListWithRooms(ctx context.Context) ([]Light, error) {
 			}
 		}
 	}
-	return lights, nil
+	return nil
 }
 
 // SetEffect starts a light effect such as "candle" or "fire"; EffectNone
