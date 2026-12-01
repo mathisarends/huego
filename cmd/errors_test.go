@@ -29,7 +29,7 @@ func TestClassifyError(t *testing.T) {
 		{"unauthorized", &hue.APIError{StatusCode: http.StatusForbidden}, "unauthorized", exitAuth},
 		{"missing resource", &hue.APIError{StatusCode: http.StatusNotFound}, "not_found", exitNotFound},
 		{"bridge", &hue.APIError{StatusCode: http.StatusInternalServerError}, "bridge_error", exitError},
-		{"partial", partialUpdateError{"some lights failed"}, "bridge_error", exitError},
+		{"partial", &hue.ResponseErrorList{Operation: "update lights", Errors: []hue.ResponseError{{Description: "some lights failed"}}}, "bridge_error", exitError},
 		{"unreachable", fmt.Errorf("get: %w", &net.OpError{Op: "dial", Err: errors.New("connection refused")}), "unreachable", exitUnreachable},
 		{"other", errors.New("boom"), "error", exitError},
 	}
@@ -45,7 +45,7 @@ func TestClassifyError(t *testing.T) {
 
 func TestReportErrorJSONIncludesCandidates(t *testing.T) {
 	var buf bytes.Buffer
-	exit := reportError(&buf, &hue.AmbiguousNameError{ResourceType: "scene", Name: "Relax", Candidates: []string{"Kitchen/Relax", "Office/Relax"}}, true)
+	exit := reportError(&buf, &hue.AmbiguousNameError{ResourceType: "scene", Name: "Relax", Candidates: []string{"scene-1", "scene-2"}}, true)
 
 	var report errorReport
 	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {

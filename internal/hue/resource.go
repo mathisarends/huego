@@ -2,7 +2,6 @@ package hue
 
 import (
 	"context"
-	"fmt"
 	"strings"
 )
 
@@ -20,9 +19,6 @@ func (r resourceNamespace[T]) read(ctx context.Context, path string) ([]T, error
 	var resp APIResponse[T]
 	if err := r.client.get(ctx, path, &resp); err != nil {
 		return nil, err
-	}
-	if len(resp.Errors) > 0 {
-		return nil, fmt.Errorf("cannot read %s: %s", path, resp.Errors[0].Description)
 	}
 	return resp.Data, nil
 }

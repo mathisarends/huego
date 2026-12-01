@@ -39,16 +39,18 @@ type Client struct {
 
 func NewClient(bridge config.Bridge) *Client {
 	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // bridge cert is self-signed and unverifiable
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // bridge cert is self-signed and unverifiable
+		ResponseHeaderTimeout: 10 * time.Second,
 	}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c := &Client{
 		host:    bridge.IP,
 		baseURL: fmt.Sprintf("https://%s%s", bridge.IP, basePath),
 		appKey:  bridge.AppKey,
-		http:    &http.Client{Timeout: 10 * time.Second, Transport: transport},
+		http:    &http.Client{Timeout: 10 * time.Second, Transport: transport, CheckRedirect: noRedirect},
 		// The event stream is a long-lived response, so it must not share the
 		// request timeout; dead connections are detected by TCP keep-alives.
-		stream: &http.Client{Transport: transport},
+		stream: &http.Client{Transport: transport, CheckRedirect: noRedirect},
 	}
 	c.Lights = newLights(c)
 	c.Rooms = newRooms(c)
@@ -61,8 +63,17 @@ func NewClient(bridge config.Bridge) *Client {
 	return c
 }
 
-func (c *Client) get(ctx context.Context, path string, out any) error {
-	return c.request(ctx, http.MethodGet, path, nil, out)
+func (c *Client) get(ctx context.Context, path string, out interface{ responseErrors() []ResponseError }) error {
+	if err := c.request(ctx, http.MethodGet, path, nil, out); err != nil {
+		return err
+	}
+	if failures := out.responseErrors(); len(failures) > 0 {
+		if path == "" {
+			path = "resource inventory"
+		}
+		return &ResponseErrorList{Operation: "read " + path, Errors: failures}
+	}
+	return nil
 }
 
 func (c *Client) put(ctx context.Context, path string, body, out any) error {
@@ -76,7 +87,7 @@ func (c *Client) unreachable(err error) error {
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	return fmt.Errorf("cannot reach the Hue bridge at %s: %w", c.host, err)
+	return &TransportError{Host: c.host, Err: err}
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body, out any) error {
@@ -93,10 +104,13 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	if err != nil {
 		return err
 	}
-	if out == nil || len(respBody) == 0 {
+	if out == nil {
 		return nil
 	}
-	return json.Unmarshal(respBody, out)
+	if err := json.Unmarshal(respBody, out); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidResponse, err)
+	}
+	return nil
 }
 
 // Raw sends a request to the CLIP v2 resource API and returns the response
@@ -130,9 +144,9 @@ func (c *Client) Raw(ctx context.Context, method, path string, body []byte) ([]b
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, c.unreachable(err)
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return respBody, &APIError{StatusCode: resp.StatusCode, Message: string(respBody)}
 	}
 	return respBody, nil
