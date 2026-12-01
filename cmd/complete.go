@@ -22,36 +22,41 @@ func namesOf[T any](items []T, err error, name func(T) string) ([]string, error)
 	return names, nil
 }
 
+func pickerTargets[T interface {
+	GetID() string
+	GetName() string
+}](items []T, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	return hue.PickerTargets(items), nil
+}
+
 // targetListers complete the <target> or <device> argument of each command
 // group's subcommands.
 var targetListers = map[string]nameLister{
 	"light": func(ctx context.Context, c *hue.Client) ([]string, error) {
-		lights, err := c.Lights.List(ctx)
-		return namesOf(lights, err, hue.Light.Name)
+		return pickerTargets(c.Lights.List(ctx))
 	},
 	"room": func(ctx context.Context, c *hue.Client) ([]string, error) {
-		rooms, err := c.Rooms.List(ctx)
-		return namesOf(rooms, err, hue.Group.Name)
+		return pickerTargets(c.Rooms.List(ctx))
 	},
 	"zone": func(ctx context.Context, c *hue.Client) ([]string, error) {
-		zones, err := c.Zones.List(ctx)
-		return namesOf(zones, err, hue.Group.Name)
+		return pickerTargets(c.Zones.List(ctx))
 	},
 	"scene": func(ctx context.Context, c *hue.Client) ([]string, error) {
 		scenes, err := c.Scenes.ListWithGroupNames(ctx)
-		return namesOf(scenes, err, hue.Scene.QualifiedName)
+		return namesOf(scenes, err, func(s hue.Scene) string { return s.PickerTarget })
 	},
 	"smart-scene": func(ctx context.Context, c *hue.Client) ([]string, error) {
 		scenes, err := c.SmartScenes.ListWithGroupNames(ctx)
-		return namesOf(scenes, err, hue.SmartScene.QualifiedName)
+		return namesOf(scenes, err, func(s hue.SmartScene) string { return s.PickerTarget })
 	},
 	"automation": func(ctx context.Context, c *hue.Client) ([]string, error) {
-		automations, err := c.Automations.List(ctx)
-		return namesOf(automations, err, hue.Automation.GetName)
+		return pickerTargets(c.Automations.List(ctx))
 	},
 	"device": func(ctx context.Context, c *hue.Client) ([]string, error) {
-		devices, err := c.Devices.List(ctx)
-		return namesOf(devices, err, hue.Device.GetName)
+		return pickerTargets(c.Devices.List(ctx))
 	},
 	"sensor": func(ctx context.Context, c *hue.Client) ([]string, error) {
 		devices, err := c.Devices.ListDetailed(ctx)
@@ -69,18 +74,36 @@ var targetListers = map[string]nameLister{
 }
 
 var groupFlagListers = map[string]nameLister{
-	"room":         targetListers["room"],
-	"zone":         targetListers["zone"],
-	"from":         targetListers["scene"],
-	"remove-light": targetListers["light"],
+	"room": targetListers["room"],
+	"zone": targetListers["zone"],
+	"from": targetListers["scene"],
 	"group": func(ctx context.Context, c *hue.Client) ([]string, error) {
-		rooms, err := targetListers["room"](ctx, c)
+		rooms, err := c.Rooms.List(ctx)
 		if err != nil {
 			return nil, err
 		}
-		zones, err := targetListers["zone"](ctx, c)
-		return append(rooms, zones...), err
+		zones, err := c.Zones.List(ctx)
+		return pickerTargets(append(rooms, zones...), err)
 	},
+}
+
+func storedSceneLights(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if len(args) != 1 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return bridgeCompletions(cmd, func(ctx context.Context, c *hue.Client) ([]string, error) {
+		scene, err := c.Scenes.GetTarget(ctx, args[0])
+		if err != nil {
+			return nil, err
+		}
+		var ids []string
+		for _, action := range scene.Actions {
+			if action.Target.RType == hue.ResourceTypeLight {
+				ids = append(ids, action.Target.RID)
+			}
+		}
+		return ids, nil
+	})
 }
 
 var apiPaths = []string{

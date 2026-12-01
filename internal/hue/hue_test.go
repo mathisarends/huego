@@ -405,15 +405,17 @@ func TestScenesFindByNameQualified(t *testing.T) {
 	}
 }
 
-func TestScenesFindByNameAmbiguousListsQualifiedNames(t *testing.T) {
+func TestScenesFindByNameAmbiguousListsIDs(t *testing.T) {
 	client := newTestClient(t, sceneFixtureHandler(t))
 	_, err := client.Scenes.FindByName(t.Context(), "Relax")
 	var ambiguous *AmbiguousNameError
 	if !errors.As(err, &ambiguous) {
 		t.Fatalf("FindByName() error = %v, want AmbiguousNameError", err)
 	}
-	if got := strings.Join(ambiguous.Candidates, ","); got != "Kitchen/Relax,Office/Relax" {
-		t.Fatalf("Candidates = %q, want Kitchen/Relax,Office/Relax", got)
+	if len(ambiguous.Candidates) != 2 || len(ambiguous.Matches) != 2 ||
+		ambiguous.Matches[0].ID != ambiguous.Candidates[0] || ambiguous.Matches[1].ID != ambiguous.Candidates[1] ||
+		ambiguous.Candidates[0] == ambiguous.Candidates[1] || ambiguous.Matches[0].Display == ambiguous.Matches[1].Display {
+		t.Fatalf("Candidates = %+v, want unique IDs and both qualified names", ambiguous)
 	}
 }
 

@@ -60,6 +60,56 @@ func TestExplicitPowerForEveryLightTarget(t *testing.T) {
 	}
 }
 
+func TestSceneSelectorsRejectLiteralAndQualifiedCollisions(t *testing.T) {
+	const literalID = "eeeeeeee-0000-0000-0000-000000000001"
+	const zoneSceneID = "eeeeeeee-0000-0000-0000-000000000002"
+	items := `{"data":[
+		{"id":"` + officeSmartID + `","metadata":{"name":"Relax"},"group":{"rid":"` + officeRoomID + `","rtype":"room"}},
+		{"id":"` + zoneSceneID + `","metadata":{"name":"Relax"},"group":{"rid":"z","rtype":"zone"}},
+		{"id":"` + literalID + `","metadata":{"name":"Office/Relax"},"group":{"rid":"` + kitchenRoomID + `","rtype":"room"}}]}`
+	withClient(t, newFakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("ambiguous request wrote %s %s", r.Method, r.URL.Path)
+		}
+		switch strings.TrimPrefix(r.URL.Path, "/clip/v2/resource/") {
+		case "scene", "smart_scene":
+			_, _ = io.WriteString(w, items)
+		case "room":
+			_, _ = io.WriteString(w, smartSceneGets["/room"])
+		case "zone":
+			_, _ = io.WriteString(w, `{"data":[{"id":"z","metadata":{"name":"Office"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	for _, args := range [][]string{
+		{"scene", "get", "Office/Relax"},
+		{"scene", "activate", "Office/Relax"},
+		{"scene", "update", "Office/Relax", "--speed", "0.5"},
+		{"scene", "delete", "Office/Relax"},
+		{"smart-scene", "get", "Office/Relax"},
+		{"smart-scene", "update", "Office/Relax", "--active", "true"},
+	} {
+		_, err := execute(t, args...)
+		if err == nil {
+			t.Fatalf("%v succeeded with an ambiguous scene", args)
+		}
+		report, exit := classifyError(err)
+		if exit != exitNotFound || report.Code != "ambiguous" ||
+			!slices.Equal(report.Candidates, []string{officeSmartID, literalID, zoneSceneID}) {
+			t.Fatalf("%v: report=%+v exit=%d", args, report, exit)
+		}
+		if len(report.Matches) != 3 || report.Matches[0].Display != report.Matches[2].Display ||
+			report.Matches[0].Group.RType == report.Matches[2].Group.RType {
+			t.Fatalf("%v: matches=%+v", args, report.Matches)
+		}
+	}
+	out, err := execute(t, "scene", "list", "--group", officeRoomID, "--names")
+	if err != nil || strings.TrimSpace(out) != officeSmartID {
+		t.Fatalf("picker: out=%q err=%v", out, err)
+	}
+}
+
 func TestGroupWriteReceiptRoundTripsLogicalID(t *testing.T) {
 	for _, kind := range []string{"room", "zone"} {
 		t.Run(kind, func(t *testing.T) {
@@ -141,6 +191,8 @@ func TestTargetedReadsAndPickersUseExpectedRequests(t *testing.T) {
 	}{
 		{[]string{"light", "get", "Desk Lamp"}, []string{"light", "room"}},
 		{[]string{"light", "get", deskLampID}, []string{"light/" + deskLampID, "room"}},
+		{[]string{"scene", "get", sceneEditID}, []string{"scene/" + sceneEditID, "room/g"}},
+		{[]string{"scene", "get", "Reading"}, []string{"scene", "room/g"}},
 		{[]string{"home", "get"}, []string{"bridge_home", "grouped_light", "light"}},
 		{[]string{"device", "list", "--names"}, []string{"device"}},
 		{[]string{"light", "list", "--names"}, []string{"light"}},
@@ -153,6 +205,10 @@ func TestTargetedReadsAndPickersUseExpectedRequests(t *testing.T) {
 				path := strings.TrimPrefix(r.URL.Path, "/clip/v2/resource/")
 				got = append(got, path)
 				switch path {
+				case "scene", "scene/" + sceneEditID:
+					_, _ = io.WriteString(w, `{"data":[`+storedScene+`]}`)
+				case "room/g":
+					_, _ = io.WriteString(w, `{"data":[`+sceneEditGroup+`]}`)
 				case "device":
 					_, _ = io.WriteString(w, `{"data":[{"id":"d","metadata":{"name":"Bridge"}}]}`)
 				case "bridge_home":
@@ -165,5 +221,48 @@ func TestTargetedReadsAndPickersUseExpectedRequests(t *testing.T) {
 				t.Fatalf("out=%q err=%v requests=%v, want %v", out, err, got, tc.requests)
 			}
 		})
+	}
+}
+
+func TestPickerAndCompletionUseIDsForDuplicatesAndStoredLights(t *testing.T) {
+	lights := fmt.Sprintf(`{"data":[{"id":%q,"metadata":{"name":"Desk Lamp"}},{"id":%q,"metadata":{"name":"desk lamp"}}]}`, deskLampID, plainLightID)
+	withClient(t, newFakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/clip/v2/resource/") {
+		case "light":
+			_, _ = io.WriteString(w, lights)
+		case "scene", "scene/" + sceneEditID:
+			_, _ = io.WriteString(w, `{"data":[`+storedScene+`]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	for _, args := range [][]string{{"light", "list", "--names"}, {"__complete", "light", "update", ""}} {
+		out, err := execute(t, args...)
+		if err != nil || !strings.Contains(out, deskLampID+"\n") || !strings.Contains(out, plainLightID+"\n") {
+			t.Fatalf("%v: %q %v", args, out, err)
+		}
+	}
+	out, err := execute(t, "__complete", "scene", "update", "Reading", "--remove-light", "")
+	if err != nil || !strings.HasPrefix(out, "a\nretired\n") || strings.Contains(out, deskLampID) {
+		t.Fatalf("remove-light completion: %q %v", out, err)
+	}
+}
+
+func TestCapabilitiesDistinguishUnknownRangeAndScheduleState(t *testing.T) {
+	newRoutedBridge(t, map[string]string{
+		"/light/" + deskLampID:           `{"data":[{"id":"` + deskLampID + `","color_temperature":{}}]}`,
+		"/smart_scene/" + kitchenSmartID: `{"data":[{"id":"` + kitchenSmartID + `","state":"inactive"}]}`,
+		"/smart_scene/" + officeSmartID:  `{"data":[{"id":"` + officeSmartID + `","state":"new_firmware_state"}]}`,
+		"/room":                          `{"data":[]}`,
+	}, nil)
+	out, err := execute(t, "light", "get", deskLampID, "--json")
+	if err != nil || !strings.Contains(out, `"temperature":true`) || strings.Contains(out, `"temperature_kelvin"`) {
+		t.Fatalf("light: %q %v", out, err)
+	}
+	for id, expected := range map[string]string{kitchenSmartID: `"active":false`, officeSmartID: `"active":null`} {
+		out, err := execute(t, "smart-scene", "get", id, "--json")
+		if err != nil || !strings.Contains(out, expected) {
+			t.Fatalf("smart scene %s: %q %v", id, out, err)
+		}
 	}
 }

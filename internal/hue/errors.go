@@ -85,6 +85,14 @@ type AmbiguousNameError struct {
 	ResourceType string
 	Name         string
 	Candidates   []string
+	Matches      []Candidate
+}
+
+type Candidate struct {
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	Display string             `json:"display,omitempty"`
+	Group   *ResourceReference `json:"group,omitempty"`
 }
 
 func (e *AmbiguousNameError) Error() string {

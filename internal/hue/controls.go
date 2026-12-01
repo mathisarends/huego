@@ -27,7 +27,10 @@ type StateChange struct {
 }
 
 // LightingUpdate interprets the power implied by user-facing light settings.
-func (change StateChange) LightingUpdate() (LightUpdate, error) {
+func (change StateChange) LightingUpdate(effect string) (LightUpdate, error) {
+	if effect != "" && (change.Color != nil || change.Kelvin != nil || change.Mirek != nil) {
+		return LightUpdate{}, fmt.Errorf("choose one of color, temperature and effect")
+	}
 	if change.Brightness != nil && *change.Brightness == 0 {
 		if change.On != nil && *change.On {
 			return LightUpdate{}, fmt.Errorf("zero brightness turns off the light")

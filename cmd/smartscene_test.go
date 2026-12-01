@@ -114,8 +114,8 @@ func TestSmartSceneSharedNameIsAmbiguous(t *testing.T) {
 
 	_, err := execute(t, "smart-scene", "update", "natural light", "--active", "true")
 	report, code := classifyError(err)
-	if code != exitNotFound || report.Code != "ambiguous" || len(report.Candidates) != 2 || report.Candidates[0] != "Office/Natural light" {
-		t.Fatalf("report = %+v, want both qualified names as candidates", report)
+	if code != exitNotFound || report.Code != "ambiguous" || len(report.Candidates) != 2 || report.Candidates[0] != officeSmartID {
+		t.Fatalf("report = %+v, want both IDs as candidates", report)
 	}
 }
 

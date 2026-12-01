@@ -162,7 +162,11 @@ func newSceneView(s hue.Scene) sceneView {
 	if s.Status != nil && s.Status.Active != nil {
 		status = string(*s.Status.Active)
 	}
-	return sceneView{ID: s.ID, Name: s.Name(), Group: s.GroupName, Target: s.QualifiedName(), Status: status}
+	target := s.PickerTarget
+	if target == "" {
+		target = s.ID
+	}
+	return sceneView{ID: s.ID, Name: s.Name(), Group: s.GroupName, Target: target, Status: status}
 }
 
 var sceneListing = listing[sceneView]{

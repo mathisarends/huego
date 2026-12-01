@@ -73,16 +73,6 @@ func newGroupCommand(kind, plural string, target func(*hue.Client) groupTarget) 
 	return parent
 }
 
-func findByID[T interface{ GetID() string }](items []T, id, resourceType string) (T, error) {
-	for _, item := range items {
-		if item.GetID() == id {
-			return item, nil
-		}
-	}
-	var zero T
-	return zero, &hue.ResourceNotFoundError{Message: fmt.Sprintf("no %s with ID %s", resourceType, id)}
-}
-
 func init() {
 	rootCmd.AddCommand(
 		newGroupCommand("room", "rooms", func(c *hue.Client) groupTarget { return c.Rooms }),
