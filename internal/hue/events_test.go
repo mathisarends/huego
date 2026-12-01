@@ -19,7 +19,7 @@ data: "data":[{"id":"l1","type":"light","on":{"on":true}},{"id":"g1","type":"gro
 
 func TestReadEventsParsesMultiLineMessagesAndSkipsComments(t *testing.T) {
 	var events []Event
-	err := readEvents(strings.NewReader(": hi\n\n"+sampleEventMessage), func(e Event) { events = append(events, e) })
+	err := readEvents(strings.NewReader(": hi\n\n"+sampleEventMessage), func(e Event) error { events = append(events, e); return nil })
 	if !errors.Is(err, ErrStreamClosed) {
 		t.Fatalf("readEvents() error = %v, want ErrStreamClosed at end of input", err)
 	}
@@ -36,7 +36,7 @@ func TestReadEventsParsesMultiLineMessagesAndSkipsComments(t *testing.T) {
 }
 
 func TestReadEventsRejectsMalformedData(t *testing.T) {
-	err := readEvents(strings.NewReader("data: not json\n\n"), func(Event) {})
+	err := readEvents(strings.NewReader("data: not json\n\n"), func(Event) error { return nil })
 	if err == nil || errors.Is(err, ErrStreamClosed) {
 		t.Fatalf("readEvents() error = %v, want a decode error", err)
 	}
@@ -56,7 +56,7 @@ func TestEventsSendsAppKeyAndStreamsEvents(t *testing.T) {
 
 	var connected bool
 	var events []Event
-	err := client.Events(context.Background(), func() { connected = true }, func(e Event) { events = append(events, e) })
+	err := client.Events(context.Background(), func() error { connected = true; return nil }, func(e Event) error { events = append(events, e); return nil })
 	if !errors.Is(err, ErrStreamClosed) {
 		t.Fatalf("Events() error = %v, want ErrStreamClosed", err)
 	}
@@ -76,11 +76,12 @@ func TestWatchEventsReconnectsAfterTheStreamCloses(t *testing.T) {
 	defer cancel()
 	var disconnects int
 	err := client.WatchEvents(ctx, EventWatch{
-		Disconnected: func(err error, retryIn time.Duration) {
+		Disconnected: func(err error, retryIn time.Duration) error {
 			disconnects++
 			if disconnects == 2 {
 				cancel()
 			}
+			return nil
 		},
 	})
 	if err != nil {
