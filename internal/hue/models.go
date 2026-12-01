@@ -37,6 +37,8 @@ type APIResponse[T any] struct {
 	Data   []T             `json:"data"`
 }
 
+func (r APIResponse[T]) responseErrors() []ResponseError { return r.Errors }
+
 type NamedMetadata struct {
 	Name      string             `json:"name"`
 	Archetype string             `json:"archetype,omitempty"`

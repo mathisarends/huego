@@ -219,15 +219,11 @@ func writeMutationResponse(cmd *cobra.Command, verb, target string, resp hue.API
 		return err
 	}
 	if len(resp.Errors) > 0 {
-		descriptions := make([]string, len(resp.Errors))
-		for i, responseError := range resp.Errors {
-			descriptions[i] = responseError.Description
-		}
-		return partialUpdateError{fmt.Sprintf("bridge could not fully update %q: %s", target, strings.Join(descriptions, "; "))}
+		return &hue.ResponseErrorList{Operation: fmt.Sprintf("fully update %q", target), Errors: resp.Errors}
 	}
 	if written {
 		return nil
 	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %q (%d resource(s)).\n", verb, target, len(resp.Data))
-	return nil
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %q (%d resource(s)).\n", verb, target, len(resp.Data))
+	return err
 }

@@ -26,8 +26,7 @@ const (
 	exitUnreachable = 5
 )
 
-// usageError marks invalid input: wrong arguments, flags, or values. It is
-// raised before any bridge request is made.
+// usageError marks invalid input: wrong arguments, flags, or values.
 type usageError struct{ err error }
 
 func (e usageError) Error() string { return e.err.Error() }
@@ -48,29 +47,27 @@ func usagef(format string, args ...any) error {
 	return usageError{fmt.Errorf(format, args...)}
 }
 
-// partialUpdateError is returned when the bridge accepted a request but
-// reported errors for part of it.
-type partialUpdateError struct{ message string }
-
-func (e partialUpdateError) Error() string { return e.message }
-
 // errorReport is the --json error object written to stderr.
 type errorReport struct {
-	Error      string   `json:"error"`
-	Code       string   `json:"code"`
-	Candidates []string `json:"candidates,omitempty"`
+	Error        string              `json:"error"`
+	Code         string              `json:"code"`
+	Candidates   []string            `json:"candidates,omitempty"`
+	BridgeErrors []hue.ResponseError `json:"bridge_errors,omitempty"`
+	ResponseBody string              `json:"response_body,omitempty"`
 }
 
 func classifyError(err error) (errorReport, int) {
 	report := errorReport{Error: err.Error()}
 	var (
-		usage     usageError
-		notFound  *hue.ResourceNotFoundError
-		ambiguous *hue.AmbiguousNameError
-		apiErr    *hue.APIError
-		partial   partialUpdateError
-		netErr    net.Error
-		opErr     *net.OpError
+		usage       usageError
+		notFound    *hue.ResourceNotFoundError
+		ambiguous   *hue.AmbiguousNameError
+		apiErr      *hue.APIError
+		rawResponse *rawJSONResponseError
+		failures    *hue.ResponseErrorList
+		netErr      net.Error
+		opErr       *net.OpError
+		transport   *hue.TransportError
 	)
 	switch {
 	case errors.As(err, &usage):
@@ -89,10 +86,19 @@ func classifyError(err error) (errorReport, int) {
 	case hue.IsAuthError(err):
 		report.Code = "unauthorized"
 		return report, exitAuth
-	case errors.As(err, &apiErr), errors.As(err, &partial):
+	case errors.As(err, &failures):
+		report.Code, report.BridgeErrors = "bridge_error", failures.Errors
+		return report, exitError
+	case errors.As(err, &apiErr):
 		report.Code = "bridge_error"
 		return report, exitError
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &opErr), errors.As(err, &netErr) && netErr.Timeout():
+	case errors.As(err, &rawResponse):
+		report.Code, report.ResponseBody = "invalid_response", rawResponse.body
+		return report, exitError
+	case errors.Is(err, hue.ErrInvalidResponse):
+		report.Code = "invalid_response"
+		return report, exitError
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &transport), errors.As(err, &opErr), errors.As(err, &netErr) && netErr.Timeout():
 		report.Code = "unreachable"
 		return report, exitUnreachable
 	}
@@ -122,7 +128,12 @@ var prepareOnce sync.Once
 func prepareCommands() {
 	prepareOnce.Do(func() {
 		rootCmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return asUsage(err) })
-		rootCmd.PersistentPreRunE = func(c *cobra.Command, _ []string) error { return asUsage(c.ValidateFlagGroups()) }
+		rootCmd.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+			if jsonEnabled(c) && namesEnabled(c) {
+				return usagef("choose one of --json and --names")
+			}
+			return asUsage(c.ValidateFlagGroups())
+		}
 		markUsageErrors(rootCmd)
 		// The RunE markUsageErrors gives group commands makes cobra list a
 		// bare "huego light [flags]" usage line, which only prints help.
@@ -148,6 +159,9 @@ func markUsageErrors(cmd *cobra.Command) {
 		cmd.Args = cobra.ArbitraryArgs
 		cmd.RunE = func(c *cobra.Command, args []string) error {
 			if len(args) == 0 {
+				if jsonEnabled(c) {
+					return usagef("specify a subcommand for %q; run %s --help", c.CommandPath(), c.CommandPath())
+				}
 				return c.Help()
 			}
 			message := fmt.Sprintf("unknown command %q for %q", args[0], c.CommandPath())

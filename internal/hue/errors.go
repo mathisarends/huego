@@ -2,9 +2,36 @@ package hue
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var ErrInvalidResponse = errors.New("bridge returned invalid JSON")
+
+type TransportError struct {
+	Host string
+	Err  error
+}
+
+func (e *TransportError) Error() string {
+	return fmt.Sprintf("cannot reach the Hue bridge at %s: %v", e.Host, e.Err)
+}
+
+func (e *TransportError) Unwrap() error { return e.Err }
+
+type ResponseErrorList struct {
+	Operation string
+	Errors    []ResponseError
+}
+
+func (e *ResponseErrorList) Error() string {
+	descriptions := make([]string, len(e.Errors))
+	for i, failure := range e.Errors {
+		descriptions[i] = failure.Description
+	}
+	return fmt.Sprintf("bridge could not %s: %s", e.Operation, strings.Join(descriptions, "; "))
+}
 
 type ResourceNotFoundError struct {
 	Message string

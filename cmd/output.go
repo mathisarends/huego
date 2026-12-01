@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"text/tabwriter"
 
@@ -18,9 +19,13 @@ func writeJSON(cmd *cobra.Command, value any) (bool, error) {
 	if !jsonEnabled(cmd) {
 		return false, nil
 	}
-	encoder := json.NewEncoder(cmd.OutOrStdout())
+	return true, encodeJSON(cmd.OutOrStdout(), value)
+}
+
+func encodeJSON(out io.Writer, value any) error {
+	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
-	return true, encoder.Encode(value)
+	return encoder.Encode(value)
 }
 
 // listing describes how a list command renders its items as a table and,
@@ -38,31 +43,44 @@ func writeList[T any](cmd *cobra.Command, items []T, l listing[T]) error {
 	if written, err := writeJSON(cmd, items); written || err != nil {
 		return err
 	}
-	if names, _ := cmd.Flags().GetBool("names"); names {
-		for _, item := range items {
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), l.name(item))
+	if namesEnabled(cmd) {
+		targets := make([]string, len(items))
+		for i, item := range items {
+			targets[i] = l.name(item)
 		}
-		return nil
+		return writeNames(cmd.OutOrStdout(), targets)
 	}
 	if len(items) == 0 {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "No results.")
-		return nil
+		_, err := fmt.Fprintln(cmd.ErrOrStderr(), "No results.")
+		return err
 	}
 	rows := make([][]string, len(items))
 	for i, item := range items {
 		rows[i] = l.row(item)
 	}
-	writeTable(cmd, l.headers, rows)
+	return writeTable(cmd, l.headers, rows)
+}
+
+func writeNames(out io.Writer, targets []string) error {
+	for _, target := range targets {
+		if _, err := fmt.Fprintln(out, target); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-func writeTable(cmd *cobra.Command, headers []string, rows [][]string) {
+func writeTable(cmd *cobra.Command, headers []string, rows [][]string) error {
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, strings.Join(headers, "\t"))
-	for _, row := range rows {
-		_, _ = fmt.Fprintln(w, strings.Join(row, "\t"))
+	if _, err := fmt.Fprintln(w, strings.Join(headers, "\t")); err != nil {
+		return err
 	}
-	_ = w.Flush()
+	for _, row := range rows {
+		if _, err := fmt.Fprintln(w, strings.Join(row, "\t")); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
 }
 
 // field is one "Label: value" line of a detail view; empty values are skipped.
@@ -83,13 +101,20 @@ func writeDetails(cmd *cobra.Command, value any, fields []field) error {
 		if f.value == "" {
 			continue
 		}
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%-*s  %s\n", width+1, f.label+":", f.value)
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-*s  %s\n", width+1, f.label+":", f.value); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func addNamesFlag(cmd *cobra.Command) {
-	cmd.Flags().Bool("names", false, "print one name per line, for pickers like walker --dmenu or fzf")
+	cmd.Flags().Bool("names", false, "print one target per line, for pickers like walker --dmenu or fzf")
+}
+
+func namesEnabled(cmd *cobra.Command) bool {
+	names, _ := cmd.Flags().GetBool("names")
+	return names
 }
 
 func init() {

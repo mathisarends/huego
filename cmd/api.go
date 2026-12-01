@@ -3,16 +3,23 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/mathisarends/huego/internal/hue"
 	"github.com/spf13/cobra"
 )
 
 var apiMethods = []string{http.MethodGet, http.MethodPut, http.MethodPost, http.MethodDelete}
+
+type rawJSONResponseError struct{ body string }
+
+func (e *rawJSONResponseError) Error() string { return hue.ErrInvalidResponse.Error() }
+func (e *rawJSONResponseError) Unwrap() error { return hue.ErrInvalidResponse }
 
 var apiCmd = &cobra.Command{
 	Use:   "api <method> <path> [body]",
@@ -47,10 +54,24 @@ var apiCmd = &cobra.Command{
 			return err
 		}
 		resp, err := client.Raw(cmd.Context(), method, path, body)
+		if len(resp) > 0 || err == nil {
+			if writeErr := writeRawJSON(cmd, resp); writeErr != nil {
+				if err != nil && errors.Is(writeErr, hue.ErrInvalidResponse) {
+					return err
+				}
+				return writeErr
+			}
+		}
 		if err != nil {
 			return err
 		}
-		return writeRawJSON(cmd, resp)
+		var envelope struct {
+			Errors []hue.ResponseError `json:"errors"`
+		}
+		if json.Unmarshal(resp, &envelope) == nil && len(envelope.Errors) > 0 {
+			return &hue.ResponseErrorList{Operation: strings.ToLower(method) + " " + path, Errors: envelope.Errors}
+		}
+		return nil
 	},
 }
 
@@ -77,6 +98,9 @@ func writeRawJSON(cmd *cobra.Command, data []byte) error {
 		err = json.Indent(&buf, data, "", "  ")
 	}
 	if err != nil {
+		if jsonEnabled(cmd) {
+			return &rawJSONResponseError{body: string(data)}
+		}
 		_, writeErr := cmd.OutOrStdout().Write(data)
 		return writeErr
 	}

@@ -4,10 +4,10 @@ A Philips Hue CLI backed by the bridge's local CLIP v2 REST API — no cloud
 account, no Hue app. Setup may ask Philips's discovery service once where the
 bridge is; everything after that talks to the bridge directly.
 
-huego is a single static binary that starts in milliseconds, so it suits
-keybindings, status bars, scripts, and AI agents alike: every command has
-`--json` output, failures have distinct exit codes and JSON error objects,
-and live changes stream from the bridge's event stream.
+huego is a single static binary that starts in milliseconds. Use it from
+keybindings, status bars, scripts, and agents. Resource commands support
+`--json`, failures have stable exit codes, and live changes stream from the
+bridge.
 
 ## Install
 
@@ -131,43 +131,57 @@ Serialize edits to the same scene, since Hue writes its actions as one array.
 
 ## Scripts and agents
 
-- `--json` works on every command. Lists are JSON arrays (empty, never null),
-  `get` commands single objects, control commands the bridge's response, and
-  `events --json` one JSON object per line.
-- `list --names` prints one name per line, for `fzf` or `walker --dmenu`.
-- Errors go to stderr; with `--json` as
-  `{"error": "…", "code": "…", "candidates": […]}`. `candidates` lists the
-  IDs to choose from when a name is ambiguous.
+- Data commands accept `--json`. Lists return an array, including `[]` for no
+  matches. `get` returns an object. Successful writes report a bridge
+  acknowledgment. `events --json` emits one JSON object per line.
+- `list --names` prints one name per line. Use either `--names` or `--json`.
+  Help, version, and completion keep their text or shell formats. A command
+  group without a subcommand prints help in text mode and returns `usage`
+  in JSON mode.
+- A terminal JSON diagnostic on stderr has `error` and `code`. An
+  `ambiguous` diagnostic includes `candidates` to help choose a target.
+- `api --json` prints the compact response when the body is valid JSON.
+  Non-2xx responses use the HTTP error mapping. A 2xx response with CLIP
+  `errors` exits 1 with `bridge_error`, and a 2xx response with an invalid
+  JSON body exits 1 with `invalid_response` and includes the original text
+  in `response_body` on stderr. Valid response bodies remain
+  on stdout on failure, including acknowledgment data from partial success.
+  Text mode also prints non-JSON response bodies.
+- An output write failure stops the command. A closed pipe can end the
+  producer with SIGPIPE on Unix or an output error on platforms that
+  return a write failure. Consumers that deliberately close the pipe early
+  can account for the producer's exit status.
 
 | Exit code | `code` | Meaning |
 | --------- | ------ | ------- |
 | 0 | | success |
-| 1 | `error`, `bridge_error` | the bridge rejected the request, or another failure |
-| 2 | `usage` | invalid arguments or flags; nothing was sent to the bridge |
+| 1 | `error`, `bridge_error`, `invalid_response` | operation failed or the bridge response was invalid |
+| 2 | `usage` | invalid command input |
 | 3 | `not_found`, `ambiguous` | no resource, or more than one, matches the name |
 | 4 | `not_configured`, `unauthorized` | run `huego setup`, or the app key was revoked |
 | 5 | `unreachable` | the bridge did not answer |
 
-## Library
+### Calling huego from another program
 
-`internal/hue` is the client the CLI wraps:
+Use the installed CLI as an external integration. `internal/hue` is the Go
+client for use within this repository.
 
-```go
-client := hue.NewClient(config.Bridge{IP: "192.168.1.10", AppKey: "..."})
+```python
+import json
+import subprocess
 
-lights, err := client.Lights.ListWithRooms(ctx)
-id, err := client.Rooms.ResolveTarget(ctx, "Kitchen")
-_, err = hue.SetHex(ctx, client.Rooms, id, "#ff8800", nil, nil)
-_, err = client.Scenes.Activate(ctx, sceneID, hue.SceneActivation{Dynamic: true})
-devices, err := client.Devices.ListDetailed(ctx)
-
-err = client.WatchEvents(ctx, hue.EventWatch{Event: func(e hue.Event) { … }})
-body, err := client.Raw(ctx, http.MethodGet, "behavior_instance", nil)
+result = subprocess.run(
+    ["huego", "light", "get", "Desk Lamp", "--json"],
+    capture_output=True,
+    text=True,
+    encoding="utf-8",
+)
+if result.returncode:
+    diagnostic = json.loads(result.stderr)
+    raise RuntimeError(f"{result.returncode} {diagnostic['code']}: {diagnostic['error']}")
+light = json.loads(result.stdout)
+print(light["id"])
 ```
-
-`Client.Lights`, `Rooms`, `Zones`, and `Home` all satisfy `hue.Controllable`,
-so `hue.TurnOn`, `SetBrightness`, `Brighten`, `SetHex`,
-`SetColorTemperature`, `Identify`, and friends work on any of them.
 
 ## Development
 
